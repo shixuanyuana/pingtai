@@ -46,6 +46,9 @@
     <button class="nav category-nav active" data-group="reservation" data-category="直播预约">直播预约 <span id="count-reservation" class="count">0</span></button>
     <button class="nav category-nav" data-group="match" data-category="直播列表">直播列表 <span id="count-match" class="count">0</span></button>
     <button class="nav category-nav" data-group="order" data-category="直播订单">直播订单 <span id="count-order" class="count">0</span></button>
+    <button class="nav category-nav" data-group="shop" data-category="球馆管理">球馆管理 <span id="count-shop" class="count">0</span></button>
+    <button class="nav category-nav" data-group="store" data-category="场地管理">场地管理 <span id="count-store" class="count">0</span></button>
+    <button class="nav category-nav" data-group="device" data-category="相机管理">相机管理 <span id="count-device" class="count">0</span></button>
   </aside>
   <main>
     <div id="apiTopline" class="topline api-only"><div class="breadcrumb">直播管理 / <strong id="currentCategory">直播预约</strong></div><div class="actions"><button class="secondary" onclick="syncCurrent()">同步当前目录接口</button><button onclick="runSuite()">运行当前查询套件</button></div></div>
@@ -66,8 +69,8 @@
       </section>
       <section id="createCard" class="card create-only">
         <h2>新增接口用例</h2>
-        <div class="account-note">创建后，用例会保存到所选业务目录；可在左侧“直播预约 / 直播列表 / 直播订单”中查看和执行。</div>
-        <label>归属目录<select id="caseCategory"><option>直播预约</option><option>直播列表</option><option>直播订单</option></select></label>
+        <div class="account-note">用例保存后，可在左侧对应的业务目录中查看和执行。</div>
+        <label>归属目录<select id="caseCategory"><option>直播预约</option><option>直播列表</option><option>直播订单</option><option>球馆管理</option><option>场地管理</option><option>相机管理</option></select></label>
         <label>用例名称<input id="caseName" placeholder="例如：预约退款"></label>
         <div class="row"><label>请求方法<select id="method"><option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option></select></label><label>接口路径<input id="path" placeholder="/develop/..."></label></div>
         <label>请求参数 JSON<textarea id="params">{}</textarea></label><label>请求体 JSON 或文本<textarea id="body"></textarea></label>
@@ -340,7 +343,7 @@ document.querySelector('main .grid').append($('cancelRecordingDialog'),$('delete
 document.querySelector('main .grid').append($('venueCard'));
 document.querySelector('main .grid').append($('deleteVenueCard'));
 document.querySelector('main .grid').append($('deviceCreateCard'),$('deviceDeleteCard'));
-const groupCategory={reservation:'直播预约',match:'直播列表',order:'直播订单'};
+const groupCategory=Object.fromEntries(Array.from(document.querySelectorAll('.category-nav'), el=>[el.dataset.group,el.dataset.category]));
 function parseJson(id){try{return JSON.parse($(id).value||'{}')}catch{alert(id+' 不是合法 JSON');throw new Error('JSON 格式错误')}}
 async function api(url,options){const r=await fetch(url,options);const d=await r.json();if(!r.ok)throw new Error(d.detail||'请求失败');return d}
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -377,8 +380,8 @@ function reservationOrderDefaults(){const start=new Date();start.setSeconds(0,0)
 function parameterDefaults(c,variables){const values={...variables};if(c.method==='POST'&&c.path==='/develop/reservation-orders'){const time=reservationOrderDefaults();values.store_id=variables.store_id??301;values.start_time=time.start_time;values.end_time=time.end_time}return values}
 function openParameters(caseId){const c=allCases.find(x=>x.id===caseId);const env=environments.find(x=>String(x.id)===$('environmentId').value);if(!c||!env)return;parameterCase=c;const keys=findPlaceholders({path:c.path,params:c.params,body:c.body});const values=parameterDefaults(c,env.variables||{});$('parameterTitle').textContent=c.name+' · '+c.method+' '+c.path;$('parameterFields').innerHTML=keys.map(key=>`<label>${esc(key)}<input data-variable="${esc(key)}" value="${esc(values[key]??'')}" placeholder="请输入 ${esc(key)}"></label>`).join('');$('parameterEmpty').style.display=keys.length?'none':'block';$('parameterModal').classList.add('open')}
 function closeParameters(){$('parameterModal').classList.remove('open');parameterCase=null}
-function typedValue(value){const v=value.trim();if(v==='true')return true;if(v==='false')return false;if(/^-?\d+(\.\d+)?$/.test(v))return Number(v);return value}
-async function saveParameters(execute){if(!parameterCase)return;const env=environments.find(x=>String(x.id)===$('environmentId').value);const variables={...(env.variables||{})};document.querySelectorAll('#parameterFields [data-variable]').forEach(input=>{if(input.value.trim())variables[input.dataset.variable]=typedValue(input.value);else delete variables[input.dataset.variable]});const payload={name:env.name,base_url:env.base_url,kind:env.kind,headers:env.headers||{},variables};try{await api('/api/environments/'+env.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const c=parameterCase;closeParameters();await load();if(execute)await runCase(c.id,c.method,c.name);else alert('运行参数已保存到当前环境')}catch(e){alert(e.message)}}
+function typedValue(value,key){const v=value.trim();if(['shop_name','stores_name','device_sn','device_name','server_sn','matches_name','auth_code','voucher_code'].includes(key))return v;if(v==='true')return true;if(v==='false')return false;if(/^-?\d+(\.\d+)?$/.test(v))return Number(v);return value}
+async function saveParameters(execute){if(!parameterCase)return;const env=environments.find(x=>String(x.id)===$('environmentId').value);const variables={...(env.variables||{})};document.querySelectorAll('#parameterFields [data-variable]').forEach(input=>{if(input.value.trim())variables[input.dataset.variable]=typedValue(input.value,input.dataset.variable);else delete variables[input.dataset.variable]});const payload={name:env.name,base_url:env.base_url,kind:env.kind,headers:env.headers||{},variables};try{await api('/api/environments/'+env.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const c=parameterCase;closeParameters();await load();if(execute)await runCase(c.id,c.method,c.name);else alert('运行参数已保存到当前环境')}catch(e){alert(e.message)}}
 function renderCases(){const list=allCases.filter(c=>c.module==='直播管理'&&c.category===currentCategory).sort((a,b)=>Number(b.name==='直播预约-创建预约'&&b.method==='POST'&&b.path==='/develop/reservation-orders')-Number(a.name==='直播预约-创建预约'&&a.method==='POST'&&a.path==='/develop/reservation-orders'));$('currentCategory').textContent=currentCategory;$('caseHeading').textContent=currentCategory+'接口';$('caseTotal').textContent=list.length+' 个接口';$('caseCategory').value=currentCategory;const latest=new Map();allRuns.forEach(r=>{if(!latest.has(r.case_id))latest.set(r.case_id,r)});$('cases').innerHTML=list.length?'<table><tr><th>接口名称</th><th>请求</th><th>断言</th><th>操作</th></tr>'+list.map(c=>{const r=latest.get(c.id);return `<tr><td>${esc(c.name)}</td><td><span class="tag ${c.method==='GET'?'':'post'}">${esc(c.method)}</span> ${esc(c.path)}</td><td>${c.assertions.length} 条</td><td><button class="secondary" onclick="openParameters(${c.id})">填写参数</button><button onclick="runCase(${c.id},'${esc(c.method)}','${esc(c.name)}')">执行</button><button class="result-btn" ${r?`onclick="openResult(${r.id})"`:'disabled'}>${r?'查看结果':'暂无结果'}</button></td></tr>`}).join('')+'</table>':'<div class="empty">当前目录还没有接口。点击“同步当前目录接口”，或在上方新增用例。</div>'}
 function renderRuns(runs){$('runs').innerHTML=runs.length?'<table><tr><th>时间</th><th>目录</th><th>用例</th><th>结果</th><th>状态码</th><th>操作</th></tr>'+runs.map(r=>`<tr><td>${esc(r.created_at)}</td><td>${esc(r.category||'-')}</td><td>${esc(r.case_name)}</td><td class="${r.status==='passed'?'ok':'bad'}">${r.status==='passed'?'通过':'失败'}</td><td>${r.response_status||'-'}</td><td><button class="result-btn" onclick="openResult(${r.id})">查看结果</button></td></tr>`).join('')+'</table>':'<div class="empty">暂无运行记录</div>'}
 function prettyBody(value){if(!value)return '（响应体为空）';try{return JSON.stringify(JSON.parse(value),null,2)}catch{return value}}

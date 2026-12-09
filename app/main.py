@@ -18,7 +18,8 @@ SCENARIO_TTL_SECONDS = 30 * 60
 SCENARIO_SESSIONS: dict[str, dict[str, Any]] = {}
 
 MODULE = "直播管理"
-CATEGORIES = {"reservation": "直播预约", "match": "直播列表", "order": "直播订单"}
+CATEGORIES = {"reservation": "直播预约", "match": "直播列表", "order": "直播订单",
+              "shop": "球馆管理", "store": "场地管理", "device": "相机管理"}
 
 
 def db() -> sqlite3.Connection:
@@ -80,8 +81,7 @@ def init_db() -> None:
         if conn.execute("SELECT COUNT(*) FROM environments WHERE kind='test'").fetchone()[0] == 0:
             conn.execute("INSERT INTO environments(name,base_url,headers,variables,kind) VALUES(?,?,?,?,?)",
                          ("测试环境（待配置）", "", "{}", "{}", "test"))
-    # 首次启动即可在页面看到三个目录的全部内置接口；后续启动只会更新，不会重复插入。
-    for group in ("reservation", "match", "order"):
+    for group in GROUPS:
         sync_templates(group)
 
 
@@ -402,6 +402,34 @@ def t(name: str, method: str, path: str, params=None, body=None, contains=None) 
             "body": json.dumps(body, ensure_ascii=False) if body else "", "assertions": assertions}
 
 
+def core_case(name, method, path, params=None, body=None):
+    case = t(name, method, path, params=params, body=body)
+    case["assertions"].append({"type": "json_code", "expected": 200})
+    return case
+
+
+SHOP_BODY = {"name": "{{shop_name}}", "status": 1}
+STORE_BODY = {"shop_id": "{{shop_id}}", "stores_name": "{{stores_name}}",
+              "stores_type": "11", "stores_status": 1}
+
+SHOP_TEMPLATES = [
+    core_case("创建球馆", "POST", "/develop/shops", body=SHOP_BODY),
+    core_case("编辑球馆", "PUT", "/develop/shops/{{shop_id}}", body=SHOP_BODY),
+    core_case("删除球馆", "DELETE", "/develop/shops", body={"ids": ["{{shop_id}}"]}),
+]
+STORE_TEMPLATES = [
+    core_case("创建场地", "POST", "/develop/stores", body=STORE_BODY),
+    core_case("编辑场地", "PUT", "/develop/stores/{{store_id}}", body=STORE_BODY),
+    core_case("删除场地", "DELETE", "/develop/stores", body={"ids": ["{{store_id}}"]}),
+]
+DEVICE_TEMPLATES = [
+    core_case("新增相机", "POST", "/develop/devices", body={
+        "device_sn": "{{device_sn}}", "device_name": "{{device_name}}",
+        "shop_id": "{{shop_id}}", "store_id": "{{store_id}}"}),
+    core_case("编辑相机", "POST", "/develop/devices/{{device_id}}", body={"device_name": "{{device_name}}"}),
+    core_case("删除相机", "DELETE", "/develop/devices", body={"ids": ["{{device_id}}"]}),
+]
+
 RESERVATION_TEMPLATES = [
     t("获取场地选项", "GET", "/develop/stores-options"),
     t("预约价格预览", "GET", "/develop/reservation-orders/price-preview", {
@@ -413,32 +441,27 @@ RESERVATION_TEMPLATES = [
         "is_clound": 1, "is_overseas": 0, "auto_device_config": 1, "auto_server_config": 1,
         "is_resolution": 0, "is_multiple": 0, "is_data_analysis": 0, "auto_clip_enable": 0,
         "is_director": 1, "obs_record_enable": 0}),
-    t("创建预约订单", "POST", "/develop/reservation-orders", body={
+    core_case("创建预约订单", "POST", "/develop/reservation-orders", body={
         "store_id": "{{store_id}}", "start_time": "{{start_time}}", "end_time": "{{end_time}}",
         "payment_type": "voucher", "voucher_code": "{{voucher_code}}", "is_clound": 1,
-        "is_overseas": False, "auto_device_config": 1, "auto_server_config": 1, "is_resolution": 0,
-        "is_multiple": 0, "is_data_analysis": 0, "auto_clip_enable": 0, "is_director": 1, "obs_record_enable": 0}),
-    t("查询预约列表", "GET", "/develop/reservations", {"page_num": 1, "page_size": 20}),
+        "auto_device_config": 1, "auto_server_config": 1, "is_resolution": 0, "is_multiple": 0}),
+    core_case("查询预约列表", "GET", "/develop/reservations", {"page_num": 1, "page_size": 15}),
+    core_case("删除预约", "DELETE", "/develop/reservations", body={"ids": ["{{reservation_id}}"]}),
     t("查询预约详情", "GET", "/develop/reservations/{{reservation_id}}"),
     t("按授权码查询预约", "GET", "/develop/reservations/info", {"auth_code": "{{auth_code}}"}),
 ]
 
 MATCH_TEMPLATES = [
-    t("查询直播列表", "GET", "/develop/matches", {"current": 1, "pageSize": 20}, contains="data"),
-    t("按场地查询直播", "GET", "/develop/matches", {"current": 1, "pageSize": 20, "store_id": "{{store_id}}"}),
+    core_case("查询直播列表", "GET", "/develop/matches", {"page_num": 1, "page_size": 15}),
+    core_case("按场地查询直播", "GET", "/develop/matches", {"page_num": 1, "page_size": 15, "stores_id": "{{store_id}}"}),
     t("查询直播详情", "GET", "/develop/matches/{{match_id}}", contains="matches_name"),
     t("获取场地直播选项", "GET", "/develop/matches-options", {"stores_id": "{{store_id}}"}),
     t("校验服务器资源", "POST", "/develop/matches/check-server", body={
         "device_id": "{{device_id}}", "server_sn": "{{server_sn}}", "start_time": "{{start_time}}", "end_time": "{{end_time}}"}),
-    t("创建直播", "POST", "/develop/matches", body={
-        "matches_name": "{{matches_name}}", "matches_type": "1", "server_sn": "{{server_sn}}",
-        "device_id": "{{device_id}}", "stream_type": "h1_server", "stream_tem": "aliyun",
-        "start_time": "{{start_time}}", "end_time": "{{end_time}}", "streaming_protocol": "rtmp",
-        "is_overseas": False, "is_resolution": 0, "is_data_analysis": 0, "auto_clip_enable": 0,
-        "is_director": 1, "obs_record_enable": 0, "team_a_name": "{{team_a_name}}",
-        "team_b_name": "{{team_b_name}}", "osd_template_type": "template4", "osd_enable": False,
-        "osd_timer_enable": False, "osd_timer_reverse": 0, "osd_time": "00:00", "alpha": .85,
-        "jitter_buffer_sec": 0, "stream_config": None}),
+    core_case("创建直播", "POST", "/develop/matches", body={
+        "matches_name": "{{matches_name}}", "server_sn": "{{server_sn}}",
+        "stream_type": "h1_cloud_server", "streaming_protocol": "rtmp", "stream_tem": "aliyun"}),
+    core_case("结束球局", "POST", "/develop/matches-end/{{match_id}}"),
 ]
 
 ORDER_TEMPLATES = [
@@ -450,7 +473,10 @@ ORDER_TEMPLATES = [
     t("查询待支付订单", "GET", "/develop/recording-orders/unfinished", {"user_id": "{{user_id}}"}),
 ]
 
-GROUPS = {"reservation": (CATEGORIES["reservation"], RESERVATION_TEMPLATES),
+GROUPS = {"shop": (CATEGORIES["shop"], SHOP_TEMPLATES),
+          "store": (CATEGORIES["store"], STORE_TEMPLATES),
+          "device": (CATEGORIES["device"], DEVICE_TEMPLATES),
+          "reservation": (CATEGORIES["reservation"], RESERVATION_TEMPLATES),
           "match": (CATEGORIES["match"], MATCH_TEMPLATES), "order": (CATEGORIES["order"], ORDER_TEMPLATES)}
 
 
@@ -736,7 +762,7 @@ async def execute_create_live_scenario(session: dict[str, Any]) -> dict[str, Any
             session["next_step"] = 2
         if session["next_step"] == 2:
             result = await scenario_request(client, "GET", base + "/develop/matches", headers,
-                params={"current": 1, "pageSize": 20, "matches_name": variables["matches_name"]})
+                params={"page_num": 1, "page_size": 15, "matches_name": variables["matches_name"]})
             result.update(name="查询直播列表", method="GET", path="/develop/matches")
             session["steps"].append(result)
             session["next_step"] = 3

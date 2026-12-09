@@ -4,6 +4,7 @@ from app.main import (
     import_reservation_templates,
     index,
     init_db,
+    sync_templates,
     list_cases,
     list_environments,
     create_live_scenario_definition,
@@ -13,9 +14,19 @@ from app.main import (
 
 def main() -> None:
     init_db()
-    assert len(import_reservation_templates()) == 7
-    assert len(import_match_templates()) == 6
+    assert len(import_reservation_templates()) == 8
+    assert len(import_match_templates()) == 7
     assert len(import_order_templates()) == 6
+    for group, resource, key, edit_method in [
+        ("shop", "shops", "shop_id", "PUT"),
+        ("store", "stores", "store_id", "PUT"),
+        ("device", "devices", "device_id", "POST"),
+    ]:
+        create, edit, delete = sync_templates(group)
+        path = "/develop/" + resource
+        assert (create["method"], create["path"]) == ("POST", path)
+        assert (edit["method"], edit["path"]) == (edit_method, path + "/{{" + key + "}}")
+        assert (delete["method"], delete["path"]) == ("DELETE", path)
     assert str(index().path).endswith(("web\\index.html", "web/index.html"))
     assert {item["kind"] for item in list_environments()} >= {"test", "prod"}
     cases = list_cases(module="直播管理")
@@ -41,7 +52,7 @@ def main() -> None:
     assert {field["name"] for field in recording["fields"]} >= {
         "recording_name", "store_id", "start_time", "end_time", "voucher_code"
     }
-    print("smoke-test-ok: 3 categories, 2 scenario definitions, web page available")
+    print("smoke-test-ok: 6 categories, 2 scenario definitions, web page available")
 
 
 if __name__ == "__main__":
