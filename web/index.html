@@ -98,6 +98,13 @@
         <div class="section-title"><h2 id="caseHeading">直播预约接口</h2><span id="caseTotal" class="tag">0 个接口</span></div>
         <div class="category-info">这里只展示当前目录下的接口用例；点击左侧目录可切换。</div><div id="cases"></div>
       </section>
+      <section class="card wide api-only">
+        <h2>pytest 测试报告</h2>
+        <label>运行范围<select id="reportScope"><option value="all">全部目录的用例</option><option value="current">当前目录的用例</option></select></label>
+        <label class="write-check"><input type="checkbox" id="reportAllowWrite">执行写入类用例（会创建、修改或删除当前环境的数据）</label>
+        <button id="reportStart" onclick="startPytestReport()">运行 pytest 并生成报告</button>
+        <div id="reportMessage" role="status"></div><div id="reportList"></div>
+      </section>
       <section class="card wide api-only"><h2>最近运行结果</h2><div id="runs"></div></section>
     </div>
   </main>
@@ -347,6 +354,27 @@ const groupCategory=Object.fromEntries(Array.from(document.querySelectorAll('.ca
 function parseJson(id){try{return JSON.parse($(id).value||'{}')}catch{alert(id+' 不是合法 JSON');throw new Error('JSON 格式错误')}}
 async function api(url,options){const r=await fetch(url,options);const d=await r.json();if(!r.ok)throw new Error(d.detail||'请求失败');return d}
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function startPytestReport(){
+  const env=environments.find(e=>String(e.id)===$('environmentId').value);
+  if(!env)return;
+  const allowWrite=$('reportAllowWrite').checked;
+  if(allowWrite&&!confirm('确认在“'+env.name+'”执行写入类用例？这些接口会创建、修改或删除业务数据。'))return;
+  $('reportStart').disabled=true;
+  try{
+    const report=await api('/api/reports',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({environment_id:env.id,category:$('reportScope').value==='current'?currentCategory:null,allow_write:allowWrite})});
+    $('reportMessage').innerHTML='报告已创建，运行中可查看进度。<a target="_blank" rel="noopener" href="'+esc(report.url)+'">打开本次报告</a>';
+    await loadReports();
+  }catch(e){$('reportMessage').textContent=e.message}finally{$('reportStart').disabled=false}
+}
+async function loadReports(){
+  try{
+    const reports=await api('/api/reports');
+    const labels={running:'运行中',completed:'已完成',error:'执行异常'};
+$('reportList').innerHTML=reports.length?'<table><tr><th>时间 / 环境</th><th>范围</th><th>状态</th><th>结果</th><th>报告</th></tr>'+reports.map(r=>'<tr><td>'+esc(new Date(r.created_at*1000).toLocaleString())+' / '+esc(r.environment_name)+'</td><td>'+esc(r.category||'全部目录')+'</td><td>'+esc(labels[r.status])+' '+r.completed+'/'+r.total+'</td><td>通过 '+r.passed_count+' · 失败 '+r.failed_count+' · 跳过 '+r.skipped_count+' · 错误 '+r.error_count+'</td><td><a target="_blank" rel="noopener" href="'+esc(r.url)+'">查看报告</a> · <a href="/api/reports/\'+esc(r.id)+\'/download?format=html">下载 HTML</a> · <a href="/api/reports/\'+esc(r.id)+\'/download?format=zip">下载 ZIP</a></td></tr>').join('')+'</table>':'<p>生成报告后，可从这里打开历史报告。</p>';
+  }catch(e){$('reportList').textContent=e.message}
+}
+setInterval(loadReports,5000);
+loadReports();
 function hideStandalonePages(){$('accountCard').classList.remove('active');$('createCard').classList.remove('active');$('scenarioCard').classList.remove('active');$('recordingScenarioCard').classList.remove('active');$('accountNav').classList.remove('active');$('createNav').classList.remove('active');$('scenarioNav').classList.remove('active');$('recordingScenarioNav').classList.remove('active')}
 function showApiPage(){activatePage(null,null)}
 function showAccountPage(){activatePage('accountCard','accountNav')}

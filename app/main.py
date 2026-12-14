@@ -6,6 +6,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from app.reports import register as register_reports
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
@@ -20,6 +21,8 @@ SCENARIO_SESSIONS: dict[str, dict[str, Any]] = {}
 MODULE = "直播管理"
 CATEGORIES = {"reservation": "直播预约", "match": "直播列表", "order": "直播订单",
               "shop": "球馆管理", "store": "场地管理", "device": "相机管理"}
+
+register_reports(app, lambda: DB_PATH)
 
 
 def db() -> sqlite3.Connection:
