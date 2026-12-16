@@ -38,7 +38,7 @@ def test_home_assets():
     # Avoid running startup against the local database.
     client = TestClient(main.app)
     page = client.get("/").text
-    for asset in ("platform.css", "cases.js", "platform.js"):
+    for asset in ("platform.css", "cases.js", "smoke-reports.js", "platform.js"):
         path = "/assets/" + asset
         assert path in page
         assert client.get(path).status_code == 200

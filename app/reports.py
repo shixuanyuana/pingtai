@@ -58,6 +58,16 @@ def report_directory(database, report_id):
 def export_report(database, data):
     directory = report_directory(database, data["id"])
     directory.mkdir(parents=True, exist_ok=True)
+    title = "场景冒烟测试报告" if data["id"].startswith("smoke-") else "接口自动化测试报告"
+    # Allure 3 使用显式插件配置时，将页面写入 awesome 子目录。
+    allure_directory = directory / "allure-report"
+    if (allure_directory / "awesome" / "index.html").is_file():
+        (allure_directory / "index.html").write_text(
+            '<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
+            '<script>try{localStorage.setItem("currentLocale","zh")}catch(e){}</script>'
+            '<meta http-equiv="refresh" content="0;url=awesome/index.html">'
+            f'<title>{title}</title><a href="awesome/index.html">打开中文测试报告</a></html>',
+            encoding="utf-8")
     (directory / "report.html").write_text(render_report(data, offline=True), encoding="utf-8")
     (directory / "results.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     (directory / "README.txt").write_text(
@@ -78,6 +88,9 @@ def render_report(data, offline=False):
 
     labels = {"passed": "通过", "failed": "失败", "skipped": "跳过", "error": "错误",
               "running": "运行中", "completed": "已完成"}
+    smoke = data["id"].startswith("smoke-")
+    title = "场景冒烟测试报告" if smoke else "pytest 接口测试报告"
+    detail_label = "步骤与检查结果" if smoke else "请求、响应与断言"
     rows = []
     for result in data["results"]:
         details = json.dumps(result.get("request_response", {}), ensure_ascii=False, indent=2)
@@ -85,7 +98,7 @@ def render_report(data, offline=False):
                     f'<td>{esc(result["method"])} {esc(result["path"])}</td>'
                     f'<td class="{esc(result["status"])}">{esc(labels[result["status"]])}</td>'
                     f'<td>{result.get("duration_ms", 0)} ms</td><td>{esc(result.get("reason", ""))}'
-                    f'<details><summary>请求、响应与断言</summary><pre>{esc(details)}</pre></details></td></tr>')
+                    f'<details><summary>{detail_label}</summary><pre>{esc(details)}</pre></details></td></tr>')
     refresh = '<meta http-equiv="refresh" content="3">' if data["status"] == "running" and not offline else ""
     downloads = ""
     if not offline:
@@ -97,15 +110,15 @@ def render_report(data, offline=False):
         ("用例总数", data["total"]), ("通过", data["passed_count"]), ("失败", data["failed_count"]),
         ("跳过", data["skipped_count"]), ("错误", data["error_count"]), ("通过率（占全部用例）", str(data["pass_rate"]) + "%")])
     return f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8">{refresh}
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>pytest 接口测试报告</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>
 <style>body{{font-family:system-ui,sans-serif;background:#f3f6fa;color:#192b40;margin:32px}}
 main{{max-width:1400px;margin:auto}}h1{{font-size:28px}}.metrics{{display:flex;gap:16px;flex-wrap:wrap;margin:24px 0}}
 .metrics div{{background:white;border-radius:10px;padding:20px;min-width:100px}}strong{{display:block;font-size:28px}}
 table{{width:100%;background:white;border-collapse:collapse}}th,td{{text-align:left;padding:14px;border-bottom:1px solid #ddd;vertical-align:top}}
 pre{{white-space:pre-wrap;overflow-wrap:anywhere;max-width:600px;max-height:500px;overflow:auto}}.passed{{color:#087d48}}.failed,.error{{color:#bd2727}}.skipped{{color:#876019}}
 button{{padding:10px 18px;cursor:pointer}}@media print{{button{{display:none}}body{{margin:0}}}}</style>
-<main><h1>pytest 接口测试报告</h1><p>环境 {esc(data["environment_name"])} · 范围 {esc(data["category"] or "全部目录")} · {esc(labels[data["status"]])}</p>
-<p>开始时间 {esc(when)} · 耗时 {data["duration"]:.2f} 秒 · 进度 {data["completed"]}/{data["total"]} · 写入用例 {"启用" if data["allow_write"] else "跳过"}</p>
+<main><h1>{title}</h1><p>环境 {esc(data["environment_name"])} · 范围 {esc(data["category"] or "全部目录")} · {esc(labels[data["status"]])}</p>
+<p>开始时间 {esc(when)} · 耗时 {data["duration"]:.2f} 秒 · 进度 {data["completed"]}/{data["total"]} · {"仅汇总历史执行" if smoke else ("写入用例启用" if data["allow_write"] else "写入用例跳过")}</p>
 <button onclick="navigator.clipboard.writeText(location.href).then(()=>this.textContent='链接已复制').catch(()=>prompt('复制报告链接',location.href))">复制报告链接</button>
 <button onclick="window.print()">打印 / 保存 PDF</button>{downloads}<div class="metrics">{metrics}</div><p>{esc(data["error"])}</p>
 <table><thead><tr><th>目录</th><th>用例</th><th>接口</th><th>结果</th><th>耗时</th><th>详情</th></tr></thead><tbody>{''.join(rows)}</tbody></table></main></html>'''
@@ -165,7 +178,7 @@ def register(app, database_path):
     @app.get("/api/reports")
     def list_reports():
         with connect(database_path()) as conn:
-            ids = [r[0] for r in conn.execute("SELECT id FROM test_reports ORDER BY created_at DESC LIMIT 100")]
+            ids = [r[0] for r in conn.execute("SELECT id FROM test_reports WHERE id NOT LIKE 'smoke-%' ORDER BY created_at DESC LIMIT 100")]
         return [read_report(report_id) for report_id in ids]
 
     @app.get("/api/reports/{report_id}")

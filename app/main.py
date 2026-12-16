@@ -7,7 +7,9 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
+from app import highlight
 from app.reports import register as register_reports
+from app.smoke_reports import register as register_smoke_reports
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
@@ -22,9 +24,10 @@ SCENARIO_SESSIONS: dict[str, dict[str, Any]] = {}
 
 MODULE = "直播管理"
 CATEGORIES = {"reservation": "直播预约", "match": "直播列表", "order": "直播订单",
-              "shop": "球馆管理", "store": "场地管理", "device": "相机管理"}
+              "shop": "球馆管理", "store": "场地管理", "device": "相机管理", "highlight": "录像集锦"}
 
 register_reports(app, lambda: DB_PATH)
+track_smoke = register_smoke_reports(app, lambda: DB_PATH, SCENARIO_SESSIONS)
 
 
 def db() -> sqlite3.Connection:
@@ -150,6 +153,7 @@ class VenueScenarioIn(BaseModel):
 
 
 @app.post("/api/scenarios/create-venue/run")
+@track_smoke("create-venue")
 async def create_venue_scenario(payload: VenueScenarioIn):
     if not payload.allow_write:
         raise HTTPException(403, "请确认在当前环境添加球馆和场地")
@@ -227,6 +231,7 @@ class DeleteVenueIn(BaseModel):
 
 
 @app.post("/api/scenarios/delete-venue/run")
+@track_smoke("delete-venue")
 async def delete_venue_scenario(payload: DeleteVenueIn):
     with db() as conn:
         venue_target_table(conn)
@@ -297,6 +302,14 @@ def index() -> FileResponse:
 def list_environments() -> list[dict[str, Any]]:
     with db() as conn:
         return [decode(r) for r in conn.execute("SELECT * FROM environments ORDER BY id DESC")]
+
+
+def get_environment(environment_id: int):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM environments WHERE id=?", (environment_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "环境不存在")
+    return decode(row)
 
 
 @app.post("/api/environments")
@@ -497,7 +510,8 @@ ORDER_TEMPLATES = [
     t("查询待支付订单", "GET", "/develop/recording-orders/unfinished", {"user_id": "{{user_id}}"}),
 ]
 
-GROUPS = {"shop": (CATEGORIES["shop"], SHOP_TEMPLATES),
+GROUPS = {"highlight": (CATEGORIES["highlight"], highlight.templates(core_case)),
+          "shop": (CATEGORIES["shop"], SHOP_TEMPLATES),
           "store": (CATEGORIES["store"], STORE_TEMPLATES),
           "device": (CATEGORIES["device"], DEVICE_TEMPLATES),
           "reservation": (CATEGORIES["reservation"], RESERVATION_TEMPLATES),
@@ -637,7 +651,13 @@ async def run_case(case_id: int, environment_id: int = 1, allow_write: bool = Fa
         params = resolve_value(case["params"], variables)
         body: Any = case["body"]
         if body:
-            try: body = resolve_value(json.loads(body), variables)
+            try:
+                raw_body = json.loads(body)
+                if (case["path"] == highlight.CLIP_PATH and isinstance(raw_body, dict)
+                        and raw_body.get("highlight_id") == "{{highlight_id}}"
+                        and variables.get("highlight_id") in (None, "")):
+                    raw_body["highlight_id"] = None
+                body = resolve_value(raw_body, variables)
             except json.JSONDecodeError: body = resolve_text(body, variables)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -754,6 +774,7 @@ async def scenario_request(client: httpx.AsyncClient, method: str, url: str, hea
         code = parsed.get("code") if isinstance(parsed, dict) else None
         passed = 200 <= response.status_code < 300 and code in (None, 200)
         return {"status": "passed" if passed else "failed", "http_status": response.status_code,
+                "business_code": code if type(code) is int else None,
                 "response": redact(raw, [headers.get("Authorization", "")]), "json": parsed,
                 "duration_ms": round((time.perf_counter() - started) * 1000)}
     except httpx.HTTPError as exc:
@@ -895,16 +916,21 @@ async def scenario_session(environment_id: int, variables: dict[str, Any], allow
 
 
 @app.post("/api/scenarios/create-live/run")
+@track_smoke("create-live")
 async def run_create_live_scenario(payload: ScenarioRunIn) -> dict[str, Any]:
     session = await scenario_session(payload.environment_id, payload.variables, payload.allow_write, CREATE_LIVE_FIELDS, {"store_id": 300})
     return await execute_create_live_scenario(session)
 
 
+highlight.register(app, track_smoke, get_environment, lambda env_id: ensure_token(env_id), scenario_request)
+
+
 from app.device_scenario import register as register_device_scenario
-register_device_scenario(app, db, decode, TOKEN_STORE, resolve_value, resolve_text, ensure_token, get_venue_target)
+register_device_scenario(app, db, decode, TOKEN_STORE, resolve_value, resolve_text, ensure_token, get_venue_target, track_smoke)
 
 
 @app.post("/api/scenarios/create-recording/run")
+@track_smoke("create-recording")
 async def run_create_recording_scenario(payload: ScenarioRunIn) -> dict[str, Any]:
     session = await scenario_session(payload.environment_id, payload.variables, payload.allow_write, CREATE_RECORDING_FIELDS)
     return await execute_create_recording_scenario(session)
@@ -1007,6 +1033,7 @@ class CancelRecordingIn(BaseModel):
 
 
 @app.post("/api/scenarios/delete-live/run")
+@track_smoke("delete-live")
 async def delete_live_scenario(payload: CancelRecordingIn):
     if not payload.allow_write:
         raise HTTPException(403, "请确认删除所显示的直播")
@@ -1051,6 +1078,7 @@ async def delete_live_scenario(payload: CancelRecordingIn):
 
 
 @app.post("/api/scenarios/cancel-recording/run")
+@track_smoke("cancel-recording")
 async def cancel_recording_scenario(payload: CancelRecordingIn):
     if not payload.allow_write:
         raise HTTPException(403, "请确认取消所显示的录像")
@@ -1092,6 +1120,7 @@ async def cancel_recording_scenario(payload: CancelRecordingIn):
 
 
 @app.post("/api/scenarios/create-live/continue")
+@track_smoke("create-live")
 async def continue_create_live_scenario(payload: ScenarioContinueIn) -> dict[str, Any]:
     if not payload.allow_write: raise HTTPException(403, "请明确确认写入测试环境后再继续场景")
     session = SCENARIO_SESSIONS.get(payload.session_id)

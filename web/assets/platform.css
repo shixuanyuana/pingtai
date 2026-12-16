@@ -754,3 +754,26 @@ button:hover:not(:disabled) {
     padding: 8px;
   }
 }
+
+.smoke-toolbar, .smoke-report-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.smoke-toolbar, #smokeReports .card { margin-bottom: 16px; }
+.smoke-toolbar h2, .smoke-toolbar p, .smoke-report-row p { margin: 5px 0; }
+.smoke-report-row { padding: 12px 0; border-top: 1px solid var(--line); }
+.smoke-report-row a { color: var(--accent); }
+#smokeReports .actions { flex-wrap: wrap; gap: 14px; }
+#smokeRuns, #smokeHistory { max-height: 440px; overflow: auto; font-size: 14px; }
+#smokeRuns label { cursor: pointer; white-space: nowrap; color: inherit; }
+#smokeRuns input { width: auto; margin: 0 6px 0 0; accent-color: var(--accent); }
+#smokeRuns details { margin: 4px 0; }
+#smokeRuns th { position: sticky; top: 0; background: #182840; }
+#smokeNotice:not(:empty) { padding: 12px; color: #ffce8c; }
+
+.required-mark { color: #ffb389; font-weight: 600; }
+#highlightForm .parameter-help { margin-bottom: 14px; line-height: 1.7; }
+#parameterFields label { overflow-wrap: anywhere; }

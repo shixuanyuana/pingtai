@@ -1,6 +1,7 @@
 """Create in the previously created court; delete by trusted creation record."""
 import json
 import uuid
+import time
 from contextlib import contextmanager
 from typing import Any
 
@@ -24,7 +25,8 @@ class DeleteDevice(BaseModel):
     allow_write: bool = False
 
 
-def register(app, connection_factory, decode, token_store, resolve_value, resolve_text, ensure_token=None, venue_target=None):
+def register(app, connection_factory, decode, token_store, resolve_value, resolve_text, ensure_token=None, venue_target=None,
+             track_smoke=lambda name: lambda fn: fn):
     @contextmanager
     def db():
         conn = connection_factory()
@@ -80,6 +82,7 @@ def register(app, connection_factory, decode, token_store, resolve_value, resolv
                 "base_url": env["base_url"], "target": target}
 
     @app.post("/api/scenarios/create-device/run")
+    @track_smoke("create-device")
     async def create_device(payload: CreateDevice):
         if not payload.allow_write:
             raise HTTPException(403, "请确认创建设备并关联场地")
@@ -109,6 +112,7 @@ def register(app, connection_factory, decode, token_store, resolve_value, resolv
                          (run_id, env["id"], env["base_url"], "creating", json.dumps(report, ensure_ascii=False)))
         step: dict[str, Any] = {"name": "创建设备并关联场地", "method": "POST", "path": "/develop/devices",
                                 "form": form, "status": "failed"}
+        started = time.perf_counter()
         try:
             async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
                 response = await client.post(env["base_url"].rstrip("/") + "/develop/devices", headers=headers, data=form)
@@ -125,6 +129,7 @@ def register(app, connection_factory, decode, token_store, resolve_value, resolv
                 step["error"] = "HTTP、业务 code 或 data.device.id 未通过断言，请检查平台记录"
         except (httpx.HTTPError, ValueError):
             step["error"] = "创建响应未确认成功；请先核查平台记录，再决定是否重试"
+        step["duration_ms"] = round((time.perf_counter() - started) * 1000)
         report["steps"].append(step)
         report["status"] = "ready" if report["device_id"] is not None else "check_required"
         with db() as conn:
@@ -142,6 +147,7 @@ def register(app, connection_factory, decode, token_store, resolve_value, resolv
                  "can_delete": row["status"] == "ready" and row["base_url"] == env["base_url"]} for row in rows]
 
     @app.post("/api/scenarios/delete-device/run")
+    @track_smoke("delete-device")
     async def delete_device(payload: DeleteDevice):
         if not payload.allow_write:
             raise HTTPException(403, "请确认删除所选记录创建的设备")
@@ -164,6 +170,7 @@ def register(app, connection_factory, decode, token_store, resolve_value, resolv
             raise HTTPException(409, "设备正在删除或已删除，请刷新场景")
         step = {"name": "删除本次创建的设备", "method": "DELETE", "path": "/develop/devices",
                 "body": {"ids": [device_id]}, "status": "failed"}
+        started = time.perf_counter()
         try:
             async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
                 response = await client.request("DELETE", env["base_url"].rstrip("/") + "/develop/devices", headers=headers, json={"ids": [device_id]})
@@ -176,6 +183,7 @@ def register(app, connection_factory, decode, token_store, resolve_value, resolv
                 step["error"] = "删除成功断言未通过，请核查平台记录"
         except (httpx.HTTPError, ValueError):
             step["error"] = "删除响应未确认成功，请核查平台记录"
+        step["duration_ms"] = round((time.perf_counter() - started) * 1000)
         report["steps"].append(step)
         report["status"] = "deleted" if step["status"] == "passed" else "check_required"
         with db() as conn:

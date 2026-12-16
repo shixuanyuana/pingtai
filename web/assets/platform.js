@@ -366,6 +366,13 @@ const businessScenarios = [
     open: showRecordingScenarioPage,
   },
   {
+    card: "highlightCard",
+    nav: "highlightNav",
+    title: "打点创建集锦",
+    flow: "关联录像 ID → 录像打点 → 创建集锦 → 下发剪辑任务",
+    open: showHighlight,
+  },
+  {
     card: "venueCard",
     nav: "venueNav",
     title: "添加球馆和场地",
@@ -692,10 +699,17 @@ async function runCreateRecordingScenario() {
     renderRecordingScenarioResult(result);
     const id = result.variables?.recording_id;
     if (id) {
+      const next = document.createElement("button");
+      next.textContent = "用这条录像打点创建集锦";
+      next.onclick = () => showHighlight(id);
       const button = document.createElement("button");
       button.textContent = "前往取消这条录像";
+      button.className = "secondary";
       button.onclick = () => showCancelRecording(id);
-      $("recordingScenarioResult").append(button);
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      actions.append(next, button);
+      $("recordingScenarioResult").prepend(actions);
     }
   } catch (e) {
     $("recordingScenarioResult").textContent = e.message;
@@ -858,6 +872,7 @@ async function environmentChanged() {
   const env = environments.find((item) => String(item.id) === $("environmentId").value);
   if (!env) return;
   $("envName").value = env.name;
+  if ($("smokeReports").classList.contains("active")) loadSmokeHistory();
   $("baseUrl").value = env.base_url;
   $("envKind").value = env.kind;
   $("envHeaders").value = JSON.stringify(env.headers || {}, null, 2);
@@ -1005,6 +1020,10 @@ function reservationOrderDefaults() {
 }
 function parameterDefaults(c, variables) {
   const values = { ...variables };
+  if (c.category === "录像集锦") {
+    return { tag_id: 261, video_time: 14, recording_tag_panels_id: 220, duration_start: 5,
+      duration_end: 5, perspective_type: "normal_algo", highlight_name: "自动集锦", ...variables };
+  }
   if (c.method === "POST" && c.path === "/develop/reservation-orders") {
     const time = reservationOrderDefaults();
     values.store_id = variables.store_id ?? 301;
@@ -1013,6 +1032,14 @@ function parameterDefaults(c, variables) {
   }
   return values;
 }
+const highlightLabels = {
+  recording_id: "录像 ID", highlight_name: "集锦名称", tag_id: "标签 ID",
+  recording_tag_panels_id: "录像标签面板 ID", video_time: "打点位置（秒）",
+  duration_start: "向前截取（秒）", duration_end: "向后截取（秒）", perspective_type: "剪辑视角",
+  recording_tags_id: "打点 ID", clip_start_time: "片段开始（秒）", clip_end_time: "片段结束（秒）",
+  highlight_id: "集锦 ID",
+};
+
 function openParameters(caseId) {
   const c = allCases.find((x) => x.id === caseId);
   const env = environments.find((x) => String(x.id) === $("environmentId").value);
@@ -1021,12 +1048,15 @@ function openParameters(caseId) {
   const keys = findPlaceholders({ path: c.path, params: c.params, body: c.body });
   const values = parameterDefaults(c, env.variables || {});
   $("parameterTitle").textContent = c.name + " · " + c.method + " " + c.path;
-  $("parameterFields").innerHTML = keys
-    .map(
-      (key) =>
-        `<label>${esc(key)}<input data-variable="${esc(key)}" value="${esc(values[key] ?? "")}" placeholder="请输入 ${esc(key)}"></label>`,
-    )
-    .join("");
+  $("parameterFields").innerHTML = keys.map((key) => {
+    const highlight = c.category === "录像集锦";
+    const optional = highlight && key === "highlight_id" && c.path.endsWith("/tags/add-to-highlight");
+    const label = highlight && Object.hasOwn(highlightLabels, key) ? highlightLabels[key] + " · " + key : key;
+    const mark = !highlight ? "" : optional ? "（选填）" : ' <strong class="required-mark">* 必填</strong>';
+    const hint = optional ? "留空发送 null" : "请输入 " + key;
+    return `<label>${esc(label)}${mark}<input data-variable="${esc(key)}" value="${esc(values[key] ?? "")}"
+      placeholder="${esc(hint)}" ${highlight && !optional ? 'required pattern=".*\\S.*"' : ""}></label>`;
+  }).join("");
   $("parameterEmpty").style.display = keys.length ? "none" : "block";
   $("parameterModal").classList.add("open");
 }
@@ -1038,6 +1068,9 @@ function typedValue(value, key) {
   const v = value.trim();
   if (
     [
+      "recording_id",
+      "highlight_name",
+      "perspective_type",
       "shop_name",
       "stores_name",
       "device_sn",
@@ -1056,6 +1089,11 @@ function typedValue(value, key) {
 }
 async function saveParameters(execute) {
   if (!parameterCase) return;
+  if (execute) {
+    for (const field of document.querySelectorAll("#parameterFields input[required]")) {
+      if (!field.reportValidity()) return;
+    }
+  }
   const env = environments.find((x) => String(x.id) === $("environmentId").value);
   const variables = { ...(env.variables || {}) };
   document.querySelectorAll("#parameterFields [data-variable]").forEach((input) => {
@@ -1177,3 +1215,108 @@ async function load() {
   renderCases();
 }
 load().catch((e) => alert(e.message));
+
+let highlightView = 0;
+function resetHighlightLinks() {
+  $("highlightTagLink").textContent = "提取打点 ID 和实际片段区间";
+  $("highlightCreateLink").textContent = "提取集锦 ID";
+  $("highlightClipLink").textContent = "关联前两步结果，检查任务 ID";
+}
+
+async function showHighlight(expectedId = null) {
+  activatePage("highlightCard", "highlightNav");
+  const view = ++highlightView;
+  const env = environments.find((e) => e.id === Number($("environmentId").value));
+  const form = $("highlightForm");
+  form.reset();
+  resetHighlightLinks();
+  const values = parameterDefaults({ category: "录像集锦" }, env?.variables || {});
+  for (const input of form.querySelectorAll("input:not([type=checkbox])")) {
+    if (input.name !== "recording_id" && values[input.name] != null) input.value = values[input.name];
+  }
+  $("highlightEnv").textContent = "当前环境：" + $("environmentId").selectedOptions[0]?.text +
+    " · 请确认录像可剪辑，标签和面板 ID 与该录像匹配。";
+  $("highlightResult").className = "scenario-result muted";
+  $("highlightResult").textContent = "场景仅检查任务下发，不等待视频处理完成。";
+  const source = $("highlightSource");
+  const field = form.elements.recording_id;
+  let edited = false;
+  field.oninput = () => {
+    edited = true;
+    source.textContent = "使用手动填写的录像 ID，请确认录像已可剪辑。";
+    form.elements.confirm_write.checked = false;
+  };
+  if (expectedId === null) {
+    field.value = "2871";
+    source.textContent = "默认录像 ID 为 2871，可手动修改。";
+    return;
+  }
+  source.textContent = "正在关联当前环境的录像…";
+  if (!env) {
+    source.textContent = "请先选择执行环境。";
+    return;
+  }
+  try {
+    const target = await api("/api/scenarios/cancel-recording?environment_id=" + env.id);
+    if (edited || view !== highlightView || env.id !== Number($("environmentId").value)) return;
+    if (target.status !== "ready" || !target.recording_id || target.base_url !== env.base_url ||
+        (expectedId && String(target.recording_id) !== String(expectedId))) {
+      source.textContent = "当前没有可自动关联的录像，或最近录像已变化。请填写可剪辑的录像 ID。";
+      return;
+    }
+    field.value = target.recording_id;
+    form.elements.confirm_write.checked = false;
+    source.textContent = `已关联「创建录像」的结果：${target.name}（ID ${target.recording_id}）。可改填其他录像 ID。`;
+  } catch {
+    if (!edited && view === highlightView) source.textContent = "读取关联录像失败，请手动填写录像 ID。";
+  }
+}
+
+async function runHighlight(event) {
+  event.preventDefault();
+  const form = $("highlightForm");
+  const button = $("highlightSubmit");
+  if (button.disabled || !form.reportValidity()) return;
+  if (form.elements.duration_start.valueAsNumber + form.elements.duration_end.valueAsNumber <= 0) {
+    $("highlightResult").textContent = "向前和向后截取时长不能同时为 0 秒。";
+    return;
+  }
+  const view = highlightView;
+  const output = $("highlightResult");
+  const payload = { environment_id: Number($("environmentId").value), allow_write: form.elements.confirm_write.checked };
+  for (const input of form.querySelectorAll("input:not([type=checkbox])")) {
+    payload[input.name] = input.type === "number" ? input.valueAsNumber : input.value.trim();
+  }
+  button.disabled = true;
+  resetHighlightLinks();
+  output.className = "scenario-result muted";
+  output.textContent = "正在执行，请勿重复提交…";
+  try {
+    const result = await api("/api/scenarios/create-highlight/run", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+    });
+    if (view !== highlightView || payload.environment_id !== Number($("environmentId").value)) return;
+    const link = result.linked;
+    if (link.recording_tags_id) {
+      $("highlightTagLink").textContent = `打点 ${link.recording_tags_id} · ${link.clip_start_time}–${link.clip_end_time} 秒`;
+    }
+    if (link.highlight_id) $("highlightCreateLink").textContent = "集锦 ID：" + link.highlight_id;
+    if (link.task_id) $("highlightClipLink").textContent = "任务 ID：" + link.task_id;
+    for (const [index, element] of ["highlightTagLink", "highlightCreateLink", "highlightClipLink"].entries()) {
+      const step = result.steps[index];
+      if (!step) $(element).textContent = "未执行";
+      else if (step.status !== "passed") $(element).textContent = step.error || "执行失败";
+    }
+    output.className = "scenario-result " + (result.status === "passed" ? "ok" : "bad");
+    output.innerHTML = `<strong>${esc(result.message)}</strong>
+      <p>录像 ${esc(link.recording_id)} · 打点 ${esc(link.recording_tags_id ?? "—")} · 片段 ${esc(link.clip_start_time ?? "—")}–${esc(link.clip_end_time ?? "—")} 秒</p>
+      <p>集锦 ID：${esc(link.highlight_id ?? "—")} · 任务 ID：${esc(link.task_id ?? "—")}</p>` +
+      result.steps.map((s, i) => `<details><summary>${i+1}. ${esc(s.name)} · ${s.status === "passed" ? "通过" : "失败"} · HTTP ${esc(s.http_status)}</summary>
+        <code>${esc(s.method)} ${esc(s.path)}</code><pre>${esc(s.response || s.error)}</pre></details>`).join("");
+  } catch (error) {
+    if (view === highlightView) output.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    form.elements.confirm_write.checked = false;
+  }
+}

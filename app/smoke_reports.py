@@ -1,0 +1,203 @@
+"""Persist only allowlisted scenario outcomes. Reporting never calls the business API."""
+import json
+import logging
+import os
+import shutil
+import subprocess
+import time
+import uuid
+from functools import wraps
+
+from fastapi import BackgroundTasks, HTTPException
+from pydantic import BaseModel, Field
+
+from app.reports import connect, export_report, public_report, report_directory
+
+SCENARIOS = {
+    "create-highlight": "打点创建集锦",
+    "create-live": "创建直播", "delete-live": "删除直播",
+    "create-recording": "创建录像", "cancel-recording": "取消录像",
+    "create-venue": "添加球馆和场地", "delete-venue": "删除场地和球馆",
+    "create-device": "创建设备并关联场地", "delete-device": "删除本次设备",
+}
+STATES = {"ready": "passed", "deleted": "passed", "check_required": "failed",
+          "passed": "passed", "failed": "failed", "needs_input": "skipped"}
+ALLURE = {"passed": "passed", "failed": "failed", "skipped": "skipped", "error": "broken"}
+
+
+class Selection(BaseModel):
+    environment_id: int
+    run_ids: list[str] = Field(min_length=1, max_length=100)
+
+
+def setup(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS smoke_runs(
+        id TEXT PRIMARY KEY, environment_id INTEGER NOT NULL, started REAL NOT NULL,
+        outcome TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS smoke_history ON smoke_runs(environment_id, started)")
+
+
+def summarize(key, result, started, error):
+    title = SCENARIOS[key]
+    status = STATES.get(result.get("state", result.get("status")), "error")
+    steps = []
+    executed = result.get("steps") or ([result] if "http_status" in result else [])
+    # The device deletion response also embeds its earlier creation step.
+    if key == "delete-device":
+        executed = executed[-1:]
+    for step in executed:
+        item = {"name": step.get("name", title), "status": STATES.get(step.get("status"), "error")}
+        for field in ("duration_ms", "http_status", "business_code"):
+            if type(step.get(field)) is int:
+                item[field] = step[field]
+        steps.append(item)
+    reason = error
+    if status == "skipped":
+        reason = "待补充参数或授权码"
+    elif status == "failed":
+        failed = next((s for s in steps if s["status"] != "passed"), None)
+        reason = failed["name"] + "未通过，请检查 HTTP 和业务码" if failed else "场景关联或结果校验未通过"
+    return dict(category="场景冒烟测试", name=title, method="POST", path=f"/api/scenarios/{key}/run",
+                status=status, reason=reason, started=started, duration_ms=round((time.time()-started)*1000),
+                request_response={"执行时间": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started)),
+                                  "步骤": steps})
+
+
+def save_run(database, env_id, key, result, started, error, run_id):
+    # The session ID is a continuation credential. Keep it out of reports and history.
+    entry = summarize(key, result, started, error)
+    entry["id"] = run_id
+    with connect(database) as conn:
+        setup(conn)
+        conn.execute("INSERT OR REPLACE INTO smoke_runs VALUES(?,?,?,?)",
+                     (entry["id"], env_id, entry["started"], json.dumps(entry, ensure_ascii=False)))
+
+
+def allure_result(run, env_name):
+    start = round(run["started"] * 1000)
+    stop = start + run["duration_ms"]
+    steps = []
+    cursor = start
+    for step in run["request_response"]["步骤"]:
+        end = min(stop, cursor + step.get("duration_ms", 0))
+        params = [{"name": title, "value": str(step[key])} for key, title in
+                  (("http_status", "HTTP"), ("business_code", "业务码"), ("duration_ms", "耗时 ms"))
+                  if key in step]
+        steps.append(dict(name=step["name"], status=ALLURE[step["status"]], stage="finished",
+                          start=cursor, stop=end, parameters=params))
+        cursor = end
+    return dict(uuid=run["id"], historyId=run["id"], fullName=run["path"], name=run["name"],
+                status=ALLURE[run["status"]], statusDetails={"message": run["reason"]},
+                stage="finished", start=start, stop=stop, steps=steps,
+                labels=[{"name": "suite", "value": "场景冒烟测试"}, {"name": "feature", "value": run["name"]}],
+                parameters=[{"name": "执行环境", "value": env_name},
+                            {"name": "执行时间", "value": run["request_response"]["执行时间"]}])
+
+
+def generate(database, report_id):
+    directory = report_directory(database, report_id)
+    status, error = "completed", ""
+    try:
+        with connect(database) as conn:
+            data = public_report(conn.execute("SELECT * FROM test_reports WHERE id=?", (report_id,)).fetchone())
+        results = directory / "allure-results"
+        results.mkdir(parents=True, exist_ok=True)
+        for run in data["results"]:
+            (results / (run["id"] + "-result.json")).write_text(
+                json.dumps(allure_result(run, data["environment_name"]), ensure_ascii=False), encoding="utf-8")
+        config = directory / "allurerc.json"
+        title = "场景冒烟测试报告"
+        config.write_text(json.dumps({"name": title, "plugins": {"awesome": {"options": {
+            "reportName": title, "reportLanguage": "zh"}}}}, ensure_ascii=False), encoding="utf-8")
+        try:
+            command = shutil.which("allure")
+            if not command:
+                raise FileNotFoundError()
+            subprocess.run([command, "generate", str(results), "--config", str(config),
+                            "--output", str(directory / "allure-report")],
+                           cwd=directory, capture_output=True, check=True, timeout=120,
+                           creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            if not any((directory / "allure-report" / file).is_file()
+                       for file in ("awesome/index.html", "index.html")):
+                raise RuntimeError("missing HTML")
+        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+            error = f"Allure 网页未生成（{type(exc).__name__}），请检查 Allure CLI。ZIP 已保留原始结果。"
+        (directory / "allure-generation.txt").write_text(error or "OK", encoding="utf-8")
+        data.update(status=status, error=error)
+        export_report(database, data)
+    except Exception:
+        logging.exception("Smoke report export failed")
+        status, error = "error", "报告导出失败，请检查服务日志"
+    with connect(database) as conn:
+        conn.execute("UPDATE test_reports SET status=?, error=? WHERE id=?", (status, error, report_id))
+
+
+def register(app, database_path, sessions):
+    def track(key):
+        def decorate(fn):
+            @wraps(fn)
+            async def recorded(payload):
+                session = sessions.get(getattr(payload, "session_id", None), {})
+                env_id = getattr(payload, "environment_id", session.get("environment_id"))
+                started = time.time()
+                result, error = {}, ""
+                try:
+                    result = await fn(payload)
+                    return result
+                except HTTPException as exc:
+                    error = f"场景请求失败 HTTP {exc.status_code}"
+                    raise
+                except Exception:
+                    error = "场景执行异常，请检查服务日志"
+                    raise
+                finally:
+                    if env_id is not None and payload.allow_write:
+                        try:
+                            active = sessions.get(result.get("session_id"), session)
+                            run_id = active.setdefault("report_run_id", uuid.uuid4().hex)
+                            started = active.setdefault("report_started", started)
+                            save_run(database_path(), env_id, key, result, started, error, run_id)
+                        except Exception:
+                            logging.exception("Could not save smoke run")
+            return recorded
+        return decorate
+
+    @app.get("/api/smoke-reports")
+    def history(environment_id: int):
+        with connect(database_path()) as conn:
+            setup(conn)
+            runs = [json.loads(r[0]) for r in conn.execute(
+                "SELECT outcome FROM smoke_runs WHERE environment_id=? ORDER BY started DESC LIMIT 100",
+                (environment_id,))]
+            reports = [dict(r) for r in conn.execute(
+                """SELECT id,created_at,status,error,category FROM test_reports
+                   WHERE environment_id=? AND id LIKE 'smoke-%' ORDER BY created_at DESC LIMIT 100""",
+                (environment_id,))]
+        for r in reports:
+            r["allure_available"] = (report_directory(database_path(), r["id"]) /
+                                     "allure-report" / "index.html").is_file()
+        return {"runs": runs, "reports": reports}
+
+    @app.post("/api/smoke-reports")
+    def create(payload: Selection, background: BackgroundTasks):
+        database = database_path()
+        with connect(database) as conn:
+            setup(conn)
+            env = conn.execute("SELECT name FROM environments WHERE id=?", (payload.environment_id,)).fetchone()
+            marks = ",".join("?" for _ in payload.run_ids)
+            runs = [json.loads(r[0]) for r in conn.execute(
+                f"SELECT outcome FROM smoke_runs WHERE environment_id=? AND id IN ({marks}) ORDER BY started",
+                [payload.environment_id, *payload.run_ids])]
+            if not env or len(runs) != len(payload.run_ids):
+                raise HTTPException(409, "执行记录不属于当前环境或选择已变化，请刷新")
+            report_id = "smoke-" + uuid.uuid4().hex
+            conn.execute("""INSERT INTO test_reports
+                (id,created_at,status,environment_id,environment_name,category,allow_write,cases,results,duration)
+                VALUES(?,?,'running',?,?,?,0,?,?,?)""",
+                (report_id, time.time(), payload.environment_id, env["name"], f"冒烟测试 · {len(runs)} 次执行",
+                 json.dumps(payload.run_ids), json.dumps(runs, ensure_ascii=False),
+                 sum(r["duration_ms"] for r in runs) / 1000))
+        background.add_task(generate, database, report_id)
+        return {"id": report_id, "url": "/reports/" + report_id}
+
+    return track

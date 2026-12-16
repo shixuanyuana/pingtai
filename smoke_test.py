@@ -52,7 +52,8 @@ def main() -> None:
     assert {field["name"] for field in recording["fields"]} >= {
         "recording_name", "store_id", "start_time", "end_time", "voucher_code"
     }
-    print("smoke-test-ok: 6 categories, 2 scenario definitions, web page available")
+    assert len(sync_templates("highlight")) == 3
+    print("smoke-test-ok: 7 categories, 2 scenario definitions, web page available")
 
 
 if __name__ == "__main__":

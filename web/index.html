@@ -41,12 +41,14 @@
         <div id="smokeNavigation" class="smoke-nav workspace-hidden">
           <div class="module">场景冒烟测试</div>
           <button id="smokeHomeNav" class="nav" onclick="showSmokeHome()">全部业务场景</button>
+          <button id="smokeReportsNav" class="nav" onclick="showSmokeReports()">冒烟报告 · Allure</button>
           <button id="scenarioNav" class="nav" onclick="showScenarioPage()">创建直播场景</button>
           <button class="nav" id="deleteLiveNav" onclick="showDeleteLive()">删除直播场景</button>
           <button id="recordingScenarioNav" class="nav" onclick="showRecordingScenarioPage()">
             创建录像场景
           </button>
           <button class="nav" id="cancelRecordingNav" onclick="showCancelRecording()">取消录像场景</button>
+          <button class="nav" id="highlightNav" onclick="showHighlight()">打点创建集锦场景</button>
           <button class="nav" id="venueNav" onclick="showVenueScenario()">添加球馆和场地场景</button>
           <button class="nav" id="deleteVenueNav" onclick="showDeleteVenue()">删除场地和球馆场景</button>
           <button class="nav" id="deviceCreateNav" onclick="showDeviceCreate()">创建设备并关联场地</button>
@@ -68,6 +70,9 @@
           </button>
           <button class="nav category-nav" data-group="store" data-category="场地管理">
             场地管理 <span id="count-store" class="count">0</span>
+          </button>
+          <button class="nav category-nav" data-group="highlight" data-category="录像集锦">
+            录像集锦 <span id="count-highlight" class="count">0</span>
           </button>
           <button class="nav category-nav" data-group="device" data-category="相机管理">
             相机管理 <span id="count-device" class="count">0</span>
@@ -144,6 +149,7 @@
                 <option>球馆管理</option>
                 <option>场地管理</option>
                 <option>相机管理</option>
+                <option>录像集锦</option>
               </select></label
             >
             <label>用例名称<input id="caseName" placeholder="例如：预约退款" /></label>
@@ -168,7 +174,53 @@
             ><button class="secondary" onclick="openApiWorkspace()">返回接口目录</button>
           </section>
           <section id="smokeHome" class="smoke-home">
+            <div class="card smoke-toolbar">
+              <div><strong>冒烟测试报告</strong>
+                <p class="muted">每次执行自动记录步骤与结果，可按环境汇总为 Allure 报告。</p>
+              </div>
+              <button onclick="showSmokeReports()">查看记录与生成报告 →</button>
+            </div>
             <div class="scenario-catalog" id="scenarioCatalog"></div>
+          </section>
+          <section id="smokeReports" class="smoke-home">
+            <div class="card">
+              <div class="smoke-toolbar">
+                <div><h2>执行记录</h2><p class="muted" id="smokeScope"></p></div>
+                <div class="actions">
+                  <button class="secondary" onclick="loadSmokeHistory()">刷新</button>
+                  <button id="exportSmoke" disabled onclick="exportSmokeReport()">生成 Allure 报告</button>
+                </div>
+              </div>
+              <div id="smokeNotice" role="status"></div>
+              <div id="smokeRuns"></div>
+            </div>
+            <div class="card"><h2>历史报告</h2><div id="smokeHistory"></div></div>
+          </section>
+          <section id="highlightCard" class="card scenario-only">
+            <h2>打点创建集锦</h2>
+            <p class="account-note" id="highlightEnv"></p>
+            <div class="scenario-flow">
+              <div class="scenario-step"><b>1. 录像打点</b><span id="highlightTagLink">提取打点 ID 和实际片段区间</span></div>
+              <div class="scenario-step"><b>2. 创建集锦</b><span id="highlightCreateLink">提取集锦 ID</span></div>
+              <div class="scenario-step"><b>3. 下发剪辑任务</b><span id="highlightClipLink">关联前两步结果，检查任务 ID</span></div>
+            </div>
+            <form id="highlightForm" onsubmit="runHighlight(event)">
+              <p id="highlightSource" class="account-note" role="status"></p>
+              <p class="parameter-help">带 <strong class="required-mark">*</strong> 的字段为必填项。打点 ID、片段区间和集锦 ID 由场景自动传递。</p>
+              <div class="row">
+                <label>录像 ID <strong class="required-mark">*</strong><input name="recording_id" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" maxlength="255" placeholder="填写可剪辑的录像 ID"></label>
+                <label>集锦名称 <strong class="required-mark">*</strong><input name="highlight_name" required pattern=".*\S.*" maxlength="255" value="自动集锦"></label>
+                <label>标签 ID <strong class="required-mark">*</strong><input type="number" name="tag_id" required min="1" value="261"></label>
+                <label>录像标签面板 ID <strong class="required-mark">*</strong><input type="number" name="recording_tag_panels_id" required min="1" value="220"></label>
+                <label>打点位置（秒） <strong class="required-mark">*</strong><input type="number" name="video_time" required min="0" value="14"></label>
+                <label>剪辑视角 <strong class="required-mark">*</strong><input name="perspective_type" required pattern=".*\S.*" value="normal_algo"></label>
+                <label>向前截取（秒） <strong class="required-mark">*</strong><input type="number" name="duration_start" required min="0" value="5"></label>
+                <label>向后截取（秒） <strong class="required-mark">*</strong><input type="number" name="duration_end" required min="0" value="5"></label>
+              </div>
+              <label class="write-check"><input type="checkbox" name="confirm_write" required>确认在当前环境打点、创建集锦并下发剪辑任务</label>
+              <button id="highlightSubmit">开始打点创建集锦</button>
+            </form>
+            <div class="scenario-result muted" id="highlightResult" role="status"></div>
           </section>
           <section id="scenarioCard" class="card scenario-only">
             <div class="section-title">
@@ -411,6 +463,7 @@
       <pre id="deviceDeleteResult" style="max-width: none; max-height: 450px"></pre>
     </section>
     <script src="/assets/cases.js"></script>
+    <script src="/assets/smoke-reports.js"></script>
     <script src="/assets/platform.js"></script>
   </body>
 </html>
