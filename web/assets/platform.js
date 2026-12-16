@@ -1,0 +1,1179 @@
+let deviceVenueTarget = null,
+  deviceDeleteEnvironment = null;
+async function showDeviceCreate() {
+  activatePage("deviceCreateCard", "deviceCreateNav");
+  $("deviceName").value = "自动设备";
+  const suffix = crypto.getRandomValues(new Uint8Array(5));
+  $("deviceSn").value = ["02", ...Array.from(suffix, (byte) => byte.toString(16).padStart(2, "0"))]
+    .join(":")
+    .toUpperCase();
+  deviceVenueTarget = null;
+  $("deviceCreateRun").disabled = true;
+  const environmentId = Number($("environmentId").value),
+    env = environments.find((e) => e.id === environmentId);
+  try {
+    const context = await api("/api/scenarios/create-device?environment_id=" + environmentId),
+      target = context.target;
+    if (!context.ready) throw new Error("请先在当前环境成功创建球馆和场地");
+    deviceVenueTarget = { ...target, environment_id: environmentId };
+    $("deviceVenueTarget").textContent =
+      `环境：${env.name} · ${env.base_url}\n球馆：${target.shop_name}（${target.shop_id}）\n场地：${target.store_name}（${target.store_id}）`;
+    $("deviceCreateRun").disabled = false;
+  } catch (e) {
+    $("deviceVenueTarget").textContent = e.message;
+  }
+}
+async function createLinkedDevice() {
+  const target = deviceVenueTarget;
+  if (!target || $("deviceCreateRun").disabled) return;
+  const body = {
+    environment_id: target.environment_id,
+    venue_version: target.version,
+    device_name: $("deviceName").value.trim(),
+    device_sn: $("deviceSn").value.trim(),
+    is_aliyun: $("deviceAliyun").value === "true",
+    allow_write: true,
+  };
+  if (!body.device_name || !body.device_sn) {
+    alert("请填写设备名称和编号");
+    return;
+  }
+  if (!confirm(`确认在 ${target.base_url} 创建设备并关联到场地 ${target.store_name}（${target.store_id}）？`))
+    return;
+  $("deviceCreateRun").disabled = true;
+  try {
+    const result = await api("/api/scenarios/create-device/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    $("deviceCreateResult").textContent =
+      (result.status === "ready"
+        ? "设备已创建并提交场地关联，可进入删除设备场景。\n"
+        : "创建未确认成功，请检查结果。\n") + JSON.stringify(result, null, 2);
+  } catch (e) {
+    $("deviceCreateResult").textContent = e.message;
+  } finally {
+    $("deviceCreateRun").disabled = false;
+  }
+}
+async function showDeviceDelete() {
+  activatePage("deviceDeleteCard", "deviceDeleteNav");
+  $("deviceDeleteRun").disabled = true;
+  $("deviceDeleteRecords").replaceChildren();
+  deviceDeleteEnvironment = Number($("environmentId").value);
+  try {
+    const reports = await api("/api/scenarios/delete-device?environment_id=" + deviceDeleteEnvironment);
+    const env = environments.find((e) => e.id === deviceDeleteEnvironment);
+    const ready = reports.filter((r) => r.can_delete);
+    $("deviceDeleteRecords").replaceChildren(
+      ...ready.map(
+        (r) =>
+          new Option(
+            `${r.device_name} · 设备 ${r.device_id} · 球馆 ${r.shop_id} / 场地 ${r.store_id}`,
+            r.run_id,
+          ),
+      ),
+    );
+    $("deviceDeleteRun").disabled = !ready.length;
+    $("deviceDeleteResult").textContent =
+      (ready.length ? "ID 来自创建响应，请选择要删除的记录。" : "没有待删除的本次设备记录") +
+      "\n" +
+      JSON.stringify(reports, null, 2);
+  } catch (e) {
+    $("deviceDeleteResult").textContent = e.message;
+  }
+}
+async function deleteCreatedDevice() {
+  if ($("deviceDeleteRun").disabled) return;
+  const choice = $("deviceDeleteRecords").selectedOptions[0];
+  if (!choice || !confirm("确认删除 " + choice.text + "？")) return;
+  $("deviceDeleteRun").disabled = true;
+  try {
+    const result = await api("/api/scenarios/delete-device/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        environment_id: deviceDeleteEnvironment,
+        run_id: choice.value,
+        allow_write: true,
+      }),
+    });
+    $("deviceDeleteResult").textContent = JSON.stringify(result, null, 2);
+  } catch (e) {
+    $("deviceDeleteResult").textContent = e.message;
+  }
+}
+let deleteVenueTarget = null;
+async function showDeleteVenue() {
+  activatePage("deleteVenueCard", "deleteVenueNav");
+  deleteVenueTarget = null;
+  $("deleteVenueRun").disabled = true;
+  $("deleteVenueResult").textContent = "";
+  $("deleteVenueTarget").textContent = "读取关联数据…";
+  const environmentId = Number($("environmentId").value);
+  try {
+    const target = await api("/api/scenarios/delete-venue?environment_id=" + environmentId);
+    const env = environments.find((e) => e.id === environmentId);
+    deleteVenueTarget = { ...target, environment_id: environmentId };
+    const notes = {
+      empty: "请先运行添加球馆和场地场景。",
+      incomplete: "添加场景未完整成功，无法自动删除，请核查创建结果。",
+      deleted: "场地和球馆已经删除。",
+      running: "删除正在执行。",
+      check_required: "上次执行未全部确认成功，请核查结果后处理。",
+    };
+    const ready = target.status === "ready" && target.base_url === env?.base_url;
+    $("deleteVenueTarget").textContent =
+      `环境：${env?.name || environmentId}\n地址：${env?.base_url || ""}\n球馆：${target.shop_name || "—"}（ID ${target.shop_id || "—"}）\n场地：${target.store_name || "—"}（ID ${target.store_id || "—"}）\n${ready ? "无需手动填写ID，点击按钮按顺序执行删除。" : notes[target.status] || "环境地址已变化，请重新添加。"}`;
+    $("deleteVenueRun").disabled = !ready;
+  } catch (e) {
+    $("deleteVenueTarget").textContent = e.message;
+  }
+}
+async function runDeleteVenue() {
+  const target = deleteVenueTarget;
+  if (!target || $("deleteVenueRun").disabled) return;
+  $("deleteVenueRun").disabled = true;
+  $("deleteVenueResult").textContent = "正在删除场地，成功后将删除球馆…";
+  try {
+    const result = await api("/api/scenarios/delete-venue/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ environment_id: target.environment_id, version: target.version }),
+    });
+    $("deleteVenueResult").textContent =
+      (result.status === "passed" ? "场地和球馆已删除" : "未全部删除成功，请核查以下步骤。") +
+      "\n" +
+      result.steps
+        .map(
+          (s) =>
+            s.name +
+            " · " +
+            s.status +
+            " · HTTP " +
+            s.http_status +
+            "\n" +
+            s.path +
+            " ids=" +
+            JSON.stringify(s.ids) +
+            "\n" +
+            (s.response || s.error || ""),
+        )
+        .join("\n\n");
+  } catch (e) {
+    $("deleteVenueResult").textContent = e.message;
+  }
+}
+let venueEnvironmentId = null;
+function showVenueScenario() {
+  activatePage("venueCard", "venueNav");
+  venueEnvironmentId = Number($("environmentId").value);
+  const env = environments.find((e) => e.id === venueEnvironmentId);
+  $("venueEnvironment").textContent = `当前环境：${env?.name || "未选择"} · ${env?.base_url || "地址未配置"}`;
+  $("venueForm").elements.confirm_write.checked = false;
+}
+async function runVenueScenario(event) {
+  event.preventDefault();
+  const form = $("venueForm");
+  if (!form.reportValidity() || $("venueRun").disabled) return;
+  const values = Object.fromEntries(new FormData(form));
+  const cities = values.city_ids.trim() ? values.city_ids.split(/[,，]/).map((s) => s.trim()) : [];
+  if (cities.some((s) => !/^\d+$/.test(s))) {
+    alert("城市ID请填写数字并用逗号分隔");
+    return;
+  }
+  $("venueRun").disabled = true;
+  $("venueResult").textContent = "正在创建球馆，成功后自动创建子场地…";
+  try {
+    const result = await api("/api/scenarios/create-venue/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        environment_id: venueEnvironmentId,
+        allow_write: true,
+        name: values.name,
+        stores_name: values.stores_name,
+        status: Number(values.status),
+        stores_status: Number(values.stores_status),
+        stores_type: values.stores_type,
+        field_type: values.field_type,
+        address: values.address,
+        phone: values.phone,
+        city_id: cities.map(Number),
+      }),
+    });
+    $("venueResult").innerHTML =
+      `<strong>${esc(result.message)}</strong><p>球馆 ID：${esc(result.shop_id || "—")} · 场地 ID：${esc(result.store_id || "—")}</p>` +
+      result.steps
+        .map(
+          (s) =>
+            `<div class="scenario-run"><h3>${esc(s.name)} · ${esc(s.status)} · HTTP ${s.http_status}</h3><div>${esc(s.association || "")}</div><pre>${esc(s.response || s.error || "")}</pre></div>`,
+        )
+        .join("");
+  } catch (e) {
+    $("venueResult").textContent = "请求未完成，请先核查是否已创建球馆，再决定是否重试。" + e.message;
+  } finally {
+    $("venueRun").disabled = false;
+    form.elements.confirm_write.checked = false;
+  }
+}
+let deleteLiveTarget = null;
+async function showDeleteLive() {
+  activatePage("deleteLiveDialog", "deleteLiveNav");
+  $("deleteLiveRun").disabled = true;
+  $("deleteLiveResult").textContent = "";
+  $("deleteLiveTarget").textContent = "正在读取关联直播…";
+  try {
+    const environmentId = Number($("environmentId").value);
+    const target = await api("/api/scenarios/delete-live?environment_id=" + environmentId);
+    const env = environments.find((e) => e.id === environmentId);
+    deleteLiveTarget = { ...target, environment_id: environmentId };
+    const messages = {
+      empty: "请先运行创建直播场景。",
+      missing_id: "创建响应缺少预约ID或球局ID，无法自动删除。",
+      deleted: "这场直播已处理完成。",
+      running: "正在处理，请勿重复执行。",
+      check_required: "上次执行未全部成功，请核查各步骤结果后处理。",
+    };
+    $("deleteLiveTarget").textContent =
+      `环境：${env?.name || environmentId}\n直播名称：${target.name || "—"}\n预约ID：${target.reservation_id || "—"}\n球局ID：${target.match_id || "—"}\n${target.status === "ready" ? "1. DELETE /develop/reservations\n2. POST /develop/matches-end/" + target.match_id : messages[target.status] || target.status}`;
+    $("deleteLiveRun").disabled = target.status !== "ready";
+  } catch (e) {
+    $("deleteLiveTarget").textContent = e.message;
+  }
+}
+async function runDeleteLive() {
+  const target = deleteLiveTarget;
+  if (!target) return;
+  if (
+    !confirm(`确认删除直播“${target.name}”的预约 ${target.reservation_id}，随后结束球局 ${target.match_id}？`)
+  )
+    return;
+  $("deleteLiveRun").disabled = true;
+  $("deleteLiveResult").textContent = "正在按顺序执行…";
+  try {
+    const result = await api("/api/scenarios/delete-live/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        environment_id: target.environment_id,
+        version: target.version,
+        allow_write: true,
+      }),
+    });
+    $("deleteLiveResult").textContent =
+      (result.status === "passed"
+        ? "删除直播场景完成"
+        : "执行未全部成功；后续步骤未执行或未确认成功，请核查") +
+      "\n" +
+      result.steps
+        .map(
+          (s) =>
+            s.name + " · " + s.status + " · HTTP " + s.http_status + "\n" + (s.response || s.error || ""),
+        )
+        .join("\n\n");
+  } catch (e) {
+    $("deleteLiveResult").textContent = e.message;
+  }
+}
+let cancelRecordingTarget = null;
+async function showCancelRecording(expectedId = null) {
+  cancelRecordingTarget = null;
+  activatePage("cancelRecordingDialog", "cancelRecordingNav");
+  $("cancelRecordingRun").disabled = true;
+  $("cancelRecordingResult").textContent = "";
+  $("cancelRecordingTarget").textContent = "正在读取关联录像…";
+  try {
+    const environmentId = Number($("environmentId").value);
+    const target = await api("/api/scenarios/cancel-recording?environment_id=" + environmentId);
+    const env = environments.find((e) => e.id === environmentId);
+    if (environmentId !== Number($("environmentId").value)) return;
+    if (expectedId && target.recording_id !== expectedId) {
+      $("cancelRecordingTarget").textContent = "最新录像已变化，请从侧栏重新核对取消目标。";
+      return;
+    }
+    cancelRecordingTarget = { ...target, environment_id: environmentId };
+    const messages = {
+      empty: "当前环境没有关联录像，请先运行创建录像场景。",
+      missing_id: "未能唯一关联录像 ID，无法自动取消。请先核查录像列表。",
+      cancelled: "这条录像已取消。",
+      running: "正在取消，请勿重复操作。",
+      check_required: "上次取消未确认成功，请先核查业务状态。",
+    };
+    $("cancelRecordingTarget").textContent =
+      `环境：${env?.name || environmentId}\n录像名称：${target.name || "—"}\n录像ID：${target.recording_id || "—"}\n${target.status === "ready" ? "POST /develop/recordings/cancel/" + target.recording_id : messages[target.status] || target.status}`;
+    $("cancelRecordingRun").disabled = target.status !== "ready";
+  } catch (e) {
+    $("cancelRecordingTarget").textContent = e.message;
+  }
+}
+async function runCancelRecording() {
+  const target = cancelRecordingTarget;
+  if (!target || target.status !== "ready" || target.environment_id !== Number($("environmentId").value)) return;
+  if (!confirm(`确认取消录像“${target.name}”（ID ${target.recording_id}）？`)) return;
+  $("cancelRecordingRun").disabled = true;
+  try {
+    const result = await api("/api/scenarios/cancel-recording/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        environment_id: target.environment_id,
+        version: target.version,
+        allow_write: true,
+      }),
+    });
+    if (target !== cancelRecordingTarget) return;
+    $("cancelRecordingResult").textContent =
+      (result.status === "passed" ? "取消成功" : "取消未确认成功，请核查业务状态") +
+      "\n" +
+      result.path +
+      "\n" +
+      (result.refund_message ? "退款说明：" + result.refund_message + "\n" : "") +
+      [result.error, result.response].filter(Boolean).join("\n");
+  } catch (e) {
+    $("cancelRecordingResult").textContent = e.message;
+  }
+}
+const $ = (id) => document.getElementById(id);
+let environments = [],
+  allCases = [],
+  allRuns = [],
+  currentGroup = "reservation",
+  currentCategory = "直播预约",
+  globalToken = "",
+  scenarioDefinition = null,
+  scenarioSessionId = "",
+  scenarioOpenDefaults = null,
+  recordingScenarioDefinition = null,
+  recordingScenarioOpenDefaults = null;
+let currentWorkspace = "api",
+  editingCaseId = null,
+  lastEnvironmentId = null;
+const businessScenarios = [
+  {
+    card: "scenarioCard",
+    nav: "scenarioNav",
+    title: "创建直播",
+    flow: "登录鉴权 → 创建预约订单 → 关联授权码创建直播 → 查询直播列表",
+    open: showScenarioPage,
+  },
+  {
+    card: "recordingScenarioCard",
+    nav: "recordingScenarioNav",
+    title: "创建录像",
+    flow: "登录鉴权 → 创建录像 → 查询录像列表",
+    open: showRecordingScenarioPage,
+  },
+  {
+    card: "venueCard",
+    nav: "venueNav",
+    title: "添加球馆和场地",
+    flow: "登录鉴权 → 创建球馆 → 使用球馆 ID 创建场地",
+    open: showVenueScenario,
+  },
+  {
+    card: "deviceCreateCard",
+    nav: "deviceCreateNav",
+    title: "创建设备并关联场地",
+    flow: "读取本次创建的球馆和场地 → 登录鉴权 → 创建设备并关联场地",
+    open: showDeviceCreate,
+  },
+  {
+    card: "cancelRecordingDialog",
+    nav: "cancelRecordingNav",
+    title: "取消录像",
+    flow: "读取最近一次创建的录像 → 登录鉴权 → 取消对应录像",
+    open: showCancelRecording,
+  },
+  {
+    card: "deleteLiveDialog",
+    nav: "deleteLiveNav",
+    title: "删除直播",
+    flow: "读取最近创建的直播 → 删除关联预约 → 结束球局",
+    open: showDeleteLive,
+  },
+  {
+    card: "deleteVenueCard",
+    nav: "deleteVenueNav",
+    title: "删除场地和球馆",
+    flow: "读取本次关联数据 → 删除场地 → 删除球馆",
+    open: showDeleteVenue,
+  },
+  {
+    card: "deviceDeleteCard",
+    nav: "deviceDeleteNav",
+    title: "删除本次设备",
+    flow: "选择本次创建设备记录 → 登录鉴权 → 删除对应设备",
+    open: showDeviceDelete,
+  },
+];
+function setWorkspace(workspace) {
+  currentWorkspace = workspace;
+  document
+    .querySelectorAll(".api-nav")
+    .forEach((el) => el.classList.toggle("workspace-hidden", workspace !== "api"));
+  document
+    .querySelectorAll(".smoke-nav")
+    .forEach((el) => el.classList.toggle("workspace-hidden", workspace !== "smoke"));
+  for (const [id, active] of [
+    ["apiWorkspaceTab", workspace === "api"],
+    ["smokeWorkspaceTab", workspace === "smoke"],
+  ]) {
+    $(id).classList.toggle("active", active);
+    $(id).setAttribute("aria-pressed", String(active));
+  }
+  $("workspaceTitle").textContent = workspace === "api" ? "接口测试" : "场景冒烟测试";
+  $("workspaceDescription").textContent =
+    workspace === "api"
+      ? "按接口维护请求、参数与断言，独立执行并查看接口测试报告。"
+      : "选择业务流程，自动传递上下游参数，按步骤检查整条流程的执行结果。";
+}
+function openApiWorkspace() {
+  setWorkspace("api");
+  activatePage(null, null);
+  document.querySelector('.category-nav[data-group="' + currentGroup + '"]').classList.add("active");
+  renderCases();
+}
+function showSmokeHome() {
+  setWorkspace("smoke");
+  activatePage("smokeHome", "smokeHomeNav");
+}
+function openBusinessScenario(index) {
+  Promise.resolve(businessScenarios[index].open()).catch((e) => alert(e.message));
+}
+$("scenarioCatalog").innerHTML = businessScenarios
+  .map(
+    (scenario, index) =>
+      `<article class="scenario-tile"><h3>${scenario.title}</h3><p>${scenario.flow}</p><button onclick="openBusinessScenario(${index})">进入场景</button></article>`,
+  )
+  .join("");
+function activatePage(cardId, navId) {
+  const scenario = businessScenarios.find((item) => item.card === cardId);
+  if (scenario) {
+    setWorkspace("smoke");
+    $("workspaceTitle").textContent = "场景冒烟测试 / " + scenario.title;
+  }
+  if (cardId === "createCard") setWorkspace("api");
+  document
+    .querySelectorAll(".account-only,.create-only,.scenario-only,.smoke-home")
+    .forEach((el) => el.classList.toggle("active", el.id === cardId));
+  document.querySelectorAll(".api-only").forEach((el) => el.classList.toggle("hidden", cardId !== null));
+  $("smokeBack").classList.toggle("workspace-hidden", !scenario);
+  document.querySelectorAll(".nav").forEach((el) => el.classList.toggle("active", el.id === navId));
+  document.querySelectorAll(".modal.open").forEach((el) => el.classList.remove("open"));
+  window.scrollTo(0, 0);
+}
+document.querySelector("main .grid").append($("cancelRecordingDialog"), $("deleteLiveDialog"));
+document.querySelector("main .grid").append($("venueCard"));
+document.querySelector("main .grid").append($("deleteVenueCard"));
+document.querySelector("main .grid").append($("deviceCreateCard"), $("deviceDeleteCard"));
+const groupCategory = Object.fromEntries(
+  Array.from(document.querySelectorAll(".category-nav"), (el) => [el.dataset.group, el.dataset.category]),
+);
+function parseJson(id) {
+  try {
+    return JSON.parse($(id).value || "{}");
+  } catch {
+    alert(id + " 不是合法 JSON");
+    throw new Error("JSON 格式错误");
+  }
+}
+async function api(url, options) {
+  const r = await fetch(url, options);
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.detail || "请求失败");
+  return d;
+}
+function esc(v) {
+  return String(v ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+}
+async function startPytestReport() {
+  const env = environments.find((e) => String(e.id) === $("environmentId").value);
+  if (!env) return;
+  const allowWrite = $("reportAllowWrite").checked;
+  if (allowWrite && !confirm("确认在“" + env.name + "”执行写入类用例？这些接口会创建、修改或删除业务数据。"))
+    return;
+  $("reportStart").disabled = true;
+  try {
+    const report = await api("/api/reports", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        environment_id: env.id,
+        category: $("reportScope").value === "current" ? currentCategory : null,
+        allow_write: allowWrite,
+      }),
+    });
+    $("reportMessage").innerHTML =
+      '报告已创建，运行中可查看进度。<a target="_blank" rel="noopener" href="' +
+      esc(report.url) +
+      '">打开本次报告</a>';
+    await loadReports();
+  } catch (e) {
+    $("reportMessage").textContent = e.message;
+  } finally {
+    $("reportStart").disabled = false;
+  }
+}
+async function loadReports() {
+  try {
+    const reports = await api("/api/reports");
+    const labels = { running: "运行中", completed: "已完成", error: "执行异常" };
+    $("reportList").className = "report-links";
+    $("reportList").innerHTML = reports.length
+      ? "<table><tr><th>时间 / 环境</th><th>范围</th><th>状态</th><th>结果</th><th>接口报告</th></tr>" +
+        reports
+          .map(
+            (r) =>
+              `<tr><td>${esc(new Date(r.created_at * 1000).toLocaleString())} / ${esc(r.environment_name)}</td><td>${esc(r.category || "全部接口目录")}</td><td>${esc(labels[r.status])} ${r.completed}/${r.total}</td><td>通过 ${r.passed_count} · 失败 ${r.failed_count} · 跳过 ${r.skipped_count} · 错误 ${r.error_count}</td><td><a target="_blank" rel="noopener" href="${esc(r.url)}">查看报告</a> · <a href="/api/reports/${esc(r.id)}/download?format=html">下载 HTML</a> · <a href="/api/reports/${esc(r.id)}/download?format=zip">下载 ZIP</a></td></tr>`,
+          )
+          .join("") +
+        "</table>"
+      : "<p>运行接口测试后，可从这里打开历史接口报告。</p>";
+  } catch (e) {
+    $("reportList").textContent = e.message;
+  }
+}
+setInterval(loadReports, 5000);
+loadReports();
+function hideStandalonePages() {
+  $("accountCard").classList.remove("active");
+  $("createCard").classList.remove("active");
+  $("scenarioCard").classList.remove("active");
+  $("recordingScenarioCard").classList.remove("active");
+  $("accountNav").classList.remove("active");
+  $("createNav").classList.remove("active");
+  $("scenarioNav").classList.remove("active");
+  $("recordingScenarioNav").classList.remove("active");
+}
+function showApiPage() {
+  setWorkspace("api");
+  activatePage(null, null);
+}
+function showAccountPage() {
+  activatePage("accountCard", "accountNav");
+  $("workspaceTitle").textContent = "环境与账号";
+  $("workspaceDescription").textContent = "配置两个测试工作区共用的执行环境与登录鉴权。";
+}
+function showCreatePage() {
+  editingCaseId = null;
+  activatePage("createCard", "createNav");
+  $("caseEditorTitle").textContent = "新增接口用例";
+  $("caseSave").textContent = "保存到所选目录";
+  $("caseCategory").value = currentCategory;
+  $("caseName").value = "";
+  $("method").value = "GET";
+  $("path").value = "";
+  $("caseHeaders").value = "{}";
+  $("params").value = "{}";
+  $("body").value = "";
+  $("assertions").value = '[{"type":"status","expected":200}]';
+}
+function editCase(id) {
+  const item = allCases.find((c) => c.id === id);
+  if (!item) return;
+  editingCaseId = id;
+  activatePage("createCard", "createNav");
+  $("caseEditorTitle").textContent = "编辑接口用例";
+  $("caseSave").textContent = "保存修改";
+  $("caseCategory").value = item.category;
+  $("caseName").value = item.name;
+  $("method").value = item.method;
+  $("path").value = item.path;
+  $("caseHeaders").value = JSON.stringify(item.headers || {}, null, 2);
+  $("params").value = JSON.stringify(item.params || {}, null, 2);
+  $("body").value = item.body;
+  $("assertions").value = JSON.stringify(item.assertions || [], null, 2);
+}
+function scenarioTimes(start, durationMinutes) {
+  const end = new Date(start.getTime() + durationMinutes * 60 * 1000);
+  const format = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+  return { start_time: format(start), end_time: format(end) };
+}
+async function showScenarioPage() {
+  activatePage("scenarioCard", "scenarioNav");
+  if (!scenarioSessionId)
+    scenarioOpenDefaults = {
+      store_id: 300,
+      voucher_code: "VP2026110985535A6DG5ZCFF7FX",
+      matches_name: "",
+      device_id: "",
+      ...scenarioTimes(new Date(Math.floor(Date.now() / 60000) * 60000), 60),
+    };
+  if (!scenarioDefinition) scenarioDefinition = await api("/api/scenarios/create-live");
+  renderScenario();
+}
+function renderScenario(fields = scenarioDefinition?.fields || []) {
+  $("scenarioFlow").innerHTML = (scenarioDefinition?.steps || [])
+    .map(
+      (s, i) =>
+        `<div class="scenario-step"><b>${i + 1}. ${esc(s.name)}</b><span>${esc(s.method)} ${esc(s.path)}</span>${s.association ? `<small>${esc(s.association)}</small>` : ""}</div>`,
+    )
+    .join("");
+  const env = environments.find((x) => String(x.id) === $("environmentId").value);
+  const values = { ...(env?.variables || {}), ...scenarioOpenDefaults };
+  $("scenarioFields").innerHTML = fields
+    .map(
+      (f) =>
+        `<label>${esc(f.label)}${f.required ? " *" : ""}<input data-scenario-variable="${esc(f.name)}" value="${esc(values[f.name] ?? f.default ?? "")}" placeholder="${esc(f.hint)}" ${f.readonly ? "readonly" : ""}></label>`,
+    )
+    .join("");
+}
+async function showRecordingScenarioPage() {
+  activatePage("recordingScenarioCard", "recordingScenarioNav");
+  $("recordingScenarioResult").textContent = "";
+  $("recordingScenarioWriteConfirm").checked = false;
+  recordingScenarioOpenDefaults = {
+    recording_name: "自动录像",
+    store_id: 300,
+    voucher_code: "VP2026110985535A6DG5ZCFF7FX",
+    ...scenarioTimes(new Date(), 30),
+  };
+  if (!recordingScenarioDefinition)
+    recordingScenarioDefinition = await api("/api/scenarios/create-recording");
+  renderRecordingScenario();
+}
+function renderRecordingScenario(fields = recordingScenarioDefinition?.fields || []) {
+  $("recordingScenarioFlow").innerHTML = (recordingScenarioDefinition?.steps || [])
+    .map(
+      (s, i) =>
+        `<div class="scenario-step"><b>${i + 1}. ${esc(s.name)}</b><span>${esc(s.method)} ${esc(s.path)}</span></div>`,
+    )
+    .join("");
+  const env = environments.find((x) => String(x.id) === $("environmentId").value);
+  const values = { ...(env?.variables || {}), ...recordingScenarioOpenDefaults };
+  $("recordingScenarioFields").innerHTML = fields
+    .map(
+      (f) =>
+        `<label>${esc(f.label)}${f.required ? " *" : ""}<input data-recording-scenario-variable="${esc(f.name)}" value="${esc(values[f.name] ?? f.default ?? "")}" placeholder="${esc(f.hint)}"></label>`,
+    )
+    .join("");
+}
+function recordingScenarioVariables() {
+  const variables = {};
+  document.querySelectorAll("[data-recording-scenario-variable]").forEach((input) => {
+    if (input.value.trim()) variables[input.dataset.recordingScenarioVariable] = typedValue(input.value);
+  });
+  return variables;
+}
+function renderRecordingScenarioResult(result) {
+  $("recordingScenarioResult").className =
+    "scenario-result " + (result.state === "passed" ? "ok" : result.state === "failed" ? "bad" : "muted");
+  $("recordingScenarioResult").innerHTML =
+    `<strong>${esc(result.message || "场景已更新")}</strong>${result.steps.map((step, index) => `<div class="scenario-run"><h3>${index + 1}. ${esc(step.name)} · ${esc(step.status)} · HTTP ${step.http_status || "-"}</h3>${step.association ? `<div class="muted">${esc(step.association)}</div>` : ""}${step.error ? `<div class="bad">${esc(step.error)}</div>` : ""}<pre>${esc(step.response || "")}</pre></div>`).join("")}`;
+}
+async function runCreateRecordingScenario() {
+  const env = environments.find((x) => String(x.id) === $("environmentId").value);
+  if (!env) return;
+  if (!$("recordingScenarioWriteConfirm").checked) {
+    alert("请先确认会在当前所选环境创建录像数据");
+    return;
+  }
+  const submit = $("recordingScenarioCard").querySelector("button.scenario-run");
+  if (submit.disabled) return;
+  submit.disabled = true;
+  $("recordingScenarioResult").textContent = "正在创建并关联录像…";
+  try {
+    const result = await api("/api/scenarios/create-recording/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        environment_id: env.id,
+        variables: recordingScenarioVariables(),
+        allow_write: true,
+      }),
+    });
+    if (env.id !== Number($("environmentId").value)) return;
+    renderRecordingScenarioResult(result);
+    const id = result.variables?.recording_id;
+    if (id) {
+      const button = document.createElement("button");
+      button.textContent = "前往取消这条录像";
+      button.onclick = () => showCancelRecording(id);
+      $("recordingScenarioResult").append(button);
+    }
+  } catch (e) {
+    $("recordingScenarioResult").textContent = e.message;
+  } finally {
+    submit.disabled = false;
+    $("recordingScenarioWriteConfirm").checked = false;
+  }
+}
+function scenarioVariables() {
+  const variables = {};
+  document.querySelectorAll("[data-scenario-variable]").forEach((input) => {
+    if (input.value.trim()) variables[input.dataset.scenarioVariable] = typedValue(input.value);
+  });
+  return variables;
+}
+function renderScenarioResult(result) {
+  $("scenarioResult").className =
+    "scenario-result " + (result.state === "passed" ? "ok" : result.state === "failed" ? "bad" : "muted");
+  $("scenarioResult").innerHTML =
+    `<strong>${esc(result.message || "场景已更新")}</strong>${result.steps.map((step, index) => `<div class="scenario-run"><h3>${index + 1}. ${esc(step.name)} · ${esc(step.status)} · HTTP ${step.http_status || "-"}</h3>${step.association ? `<div class="muted">关联：${esc(step.association)}</div>` : ""}${step.error ? `<div class="bad">${esc(step.error)}</div>` : ""}<pre>${esc(step.response || "")}</pre></div>`).join("")}`;
+  if (result.state === "needs_input") {
+    scenarioSessionId = result.session_id;
+    renderScenario(result.missing);
+    $("scenarioResult").innerHTML +=
+      `<div class="write-check">场景已暂停，请补充上方字段后点击“继续场景”。</div><button onclick="continueCreateLiveScenario()">继续场景</button>`;
+  } else if (result.state === "passed" || result.state === "failed") {
+    scenarioSessionId = "";
+  }
+}
+async function runCreateLiveScenario() {
+  const env = environments.find((x) => String(x.id) === $("environmentId").value);
+  if (!env) return;
+  if (!$("scenarioWriteConfirm").checked) {
+    alert("请先确认会在当前所选环境创建预约和直播数据");
+    return;
+  }
+  try {
+    const result = await api("/api/scenarios/create-live/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ environment_id: env.id, variables: scenarioVariables(), allow_write: true }),
+    });
+    renderScenarioResult(result);
+  } catch (e) {
+    alert(e.message);
+  }
+}
+async function continueCreateLiveScenario() {
+  if (!scenarioSessionId) {
+    alert("没有可继续的场景");
+    return;
+  }
+  if (!$("scenarioWriteConfirm").checked) {
+    alert("请先确认会在当前所选环境创建预约和直播数据");
+    return;
+  }
+  try {
+    const result = await api("/api/scenarios/create-live/continue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        session_id: scenarioSessionId,
+        variables: scenarioVariables(),
+        allow_write: true,
+      }),
+    });
+    renderScenarioResult(result);
+  } catch (e) {
+    alert(e.message);
+  }
+}
+document.querySelectorAll(".category-nav").forEach(
+  (button) =>
+    (button.onclick = () => {
+      currentGroup = button.dataset.group;
+      currentCategory = button.dataset.category;
+      $("caseCategory").value = currentCategory;
+      resetFilters();
+      openApiWorkspace();
+    }),
+);
+async function saveEnv() {
+  const id = $("environmentId").value,
+    p = {
+      name: $("envName").value,
+      base_url: $("baseUrl").value,
+      kind: $("envKind").value,
+      headers: parseJson("envHeaders"),
+      variables: parseJson("envVariables"),
+    };
+  await api("/api/environments/" + id, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(p),
+  });
+  await load();
+  alert("环境已保存");
+}
+function showTokenState(d) {
+  globalToken = d.token || "";
+  $("savedToken").value = d.masked_token || "";
+  $("loginUsername").value = d.username || "";
+  $("tokenStatus").className = "status" + (d.available === false ? "" : " ready");
+  if (d.auto_refresh) {
+    const expiry = d.expires_at ? new Date(d.expires_at * 1000).toLocaleString() : "待自动刷新";
+    $("tokenStatus").textContent =
+      (d.available === false ? "Token 已过期，将自动刷新" : "Token 可用") +
+      " · " +
+      d.username +
+      " · 有效至 " +
+      expiry;
+  } else {
+    $("tokenStatus").textContent = "尚未保存登录资料";
+  }
+}
+async function acquireToken() {
+  const username = $("loginUsername").value.trim(),
+    password = $("loginPassword").value;
+  if (!username || !password) {
+    alert("首次保存登录资料时，请填写账号和密码");
+    return;
+  }
+  try {
+    const d = await api("/api/auth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ environment_id: Number($("environmentId").value), username, password }),
+    });
+    $("loginPassword").value = "";
+    showTokenState(d);
+    alert("登录资料已保存，Token 将在 12 小时后自动刷新");
+  } catch (e) {
+    alert(e.message);
+  }
+}
+async function refreshToken() {
+  try {
+    const d = await api("/api/auth/token/ensure?environment_id=" + $("environmentId").value + "&force=true", {
+      method: "POST",
+    });
+    showTokenState(d);
+    alert("Token 已刷新");
+  } catch (e) {
+    alert(e.message);
+  }
+}
+async function clearLogin() {
+  if (!confirm("确定清除当前环境保存的账号、密码摘要和 Token 吗？")) return;
+  await api("/api/auth/profile?environment_id=" + $("environmentId").value, { method: "DELETE" });
+  globalToken = "";
+  $("loginUsername").value = "";
+  $("loginPassword").value = "";
+  $("savedToken").value = "";
+  $("tokenStatus").className = "status";
+  $("tokenStatus").textContent = "尚未保存登录资料";
+}
+let environmentVersion = 0;
+async function environmentChanged() {
+  const version = ++environmentVersion;
+  const env = environments.find((item) => String(item.id) === $("environmentId").value);
+  if (!env) return;
+  $("envName").value = env.name;
+  $("baseUrl").value = env.base_url;
+  $("envKind").value = env.kind;
+  $("envHeaders").value = JSON.stringify(env.headers || {}, null, 2);
+  $("envVariables").value = JSON.stringify(env.variables || {}, null, 2);
+  const switched = lastEnvironmentId !== null && lastEnvironmentId !== env.id;
+  lastEnvironmentId = env.id;
+  globalToken = "";
+  if (switched) {
+    scenarioSessionId = "";
+    scenarioOpenDefaults = null;
+    $("reportAllowWrite").checked = false;
+    $("loginPassword").value = "";
+    closeResult();
+    closeParameters();
+    recordingScenarioOpenDefaults = null;
+    if (businessScenarios.some((item) => $(item.card).classList.contains("active"))) showSmokeHome();
+  }
+  showTokenState({});
+  allRuns = [];
+  renderCases();
+  renderRuns([]);
+  const history = api("/api/runs?environment_id=" + env.id)
+    .then((rows) => {
+      if (version !== environmentVersion) return;
+      allRuns = rows;
+      renderCases();
+      renderRuns(rows);
+    })
+    .catch((error) => {
+      if (version === environmentVersion) $("runs").textContent = "记录加载失败：" + error.message;
+    });
+  await history;
+  if (version !== environmentVersion) return;
+  const status = await api("/api/auth/token/status?environment_id=" + env.id);
+  if (version !== environmentVersion) return;
+  showTokenState(status);
+  if (status.auto_refresh) {
+    try {
+      const refreshed = await api("/api/auth/token/ensure?environment_id=" + env.id, { method: "POST" });
+      if (version !== environmentVersion) return;
+      showTokenState(refreshed);
+    } catch (error) {
+      if (version !== environmentVersion) return;
+      $("tokenStatus").className = "status bad";
+      $("tokenStatus").textContent = "自动刷新失败：" + error.message;
+    }
+  }
+
+}
+async function saveCase() {
+  const button = $("caseSave");
+  button.disabled = true;
+  try {
+    const payload = {
+      name: $("caseName").value.trim(),
+      module: "直播管理",
+      category: $("caseCategory").value,
+      method: $("method").value,
+      path: $("path").value.trim(),
+      headers: parseJson("caseHeaders"),
+      params: parseJson("params"),
+      body: $("body").value,
+      assertions: parseJson("assertions"),
+    };
+    if (!payload.name || !payload.path) throw new Error("请填写用例名称和接口路径");
+    const editing = editingCaseId !== null;
+    await api(editing ? "/api/cases/" + editingCaseId : "/api/cases", {
+      method: editing ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    currentCategory = payload.category;
+    currentGroup = Object.keys(groupCategory).find((key) => groupCategory[key] === currentCategory);
+    editingCaseId = null;
+    resetFilters();
+    await load();
+    openApiWorkspace();
+    alert(editing ? "接口用例已更新" : "接口用例已保存");
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+async function syncCurrent() {
+  const category = currentCategory;
+  if (!confirm("同步“" + category + "”会覆盖同名内置用例的修改，确定继续？")) return;
+  try {
+    await api("/api/templates/" + currentGroup, { method: "POST" });
+    await load();
+    alert("“" + category + "”接口已同步");
+  } catch (error) {
+    alert(error.message);
+  }
+}
+async function runSuite() {
+  const category = currentCategory;
+  try {
+    const d = await api("/api/suites/" + currentGroup + "/run?environment_id=" + $("environmentId").value, {
+      method: "POST",
+    });
+    alert(`${category}查询套件：${d.passed}/${d.total} 通过`);
+    await load();
+  } catch (e) {
+    alert(e.message);
+  }
+}
+const pendingCases = new Set();
+async function runCase(id, method, name) {
+  if (pendingCases.has(id)) return;
+  const write = !["GET", "HEAD", "OPTIONS"].includes(method);
+  if (write && !confirm("确定执行“" + name + "”？该接口可能写入真实业务数据。")) return;
+  pendingCases.add(id);
+  renderCases();
+  try {
+    const d = await api(
+      "/api/cases/" +
+        id +
+        "/run?environment_id=" +
+        $("environmentId").value +
+        (write ? "&allow_write=true" : ""),
+      { method: "POST" },
+    );
+    await load();
+    if (allRuns.some((row) => row.id === d.id)) openResult(d.id);
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    pendingCases.delete(id);
+    renderCases();
+  }
+}
+let parameterCase = null;
+function findPlaceholders(value) {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return [...new Set([...text.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)].map((x) => x[1]))];
+}
+function reservationOrderDefaults() {
+  const start = new Date();
+  start.setSeconds(0, 0);
+  const end = new Date(start.getTime() + 60 * 60 * 1000);
+  const format = (date) =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}:00`;
+  return { start_time: format(start), end_time: format(end) };
+}
+function parameterDefaults(c, variables) {
+  const values = { ...variables };
+  if (c.method === "POST" && c.path === "/develop/reservation-orders") {
+    const time = reservationOrderDefaults();
+    values.store_id = variables.store_id ?? 301;
+    values.start_time = time.start_time;
+    values.end_time = time.end_time;
+  }
+  return values;
+}
+function openParameters(caseId) {
+  const c = allCases.find((x) => x.id === caseId);
+  const env = environments.find((x) => String(x.id) === $("environmentId").value);
+  if (!c || !env) return;
+  parameterCase = c;
+  const keys = findPlaceholders({ path: c.path, params: c.params, body: c.body });
+  const values = parameterDefaults(c, env.variables || {});
+  $("parameterTitle").textContent = c.name + " · " + c.method + " " + c.path;
+  $("parameterFields").innerHTML = keys
+    .map(
+      (key) =>
+        `<label>${esc(key)}<input data-variable="${esc(key)}" value="${esc(values[key] ?? "")}" placeholder="请输入 ${esc(key)}"></label>`,
+    )
+    .join("");
+  $("parameterEmpty").style.display = keys.length ? "none" : "block";
+  $("parameterModal").classList.add("open");
+}
+function closeParameters() {
+  $("parameterModal").classList.remove("open");
+  parameterCase = null;
+}
+function typedValue(value, key) {
+  const v = value.trim();
+  if (
+    [
+      "shop_name",
+      "stores_name",
+      "device_sn",
+      "device_name",
+      "server_sn",
+      "matches_name",
+      "auth_code",
+      "voucher_code",
+    ].includes(key)
+  )
+    return v;
+  if (v === "true") return true;
+  if (v === "false") return false;
+  if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
+  return value;
+}
+async function saveParameters(execute) {
+  if (!parameterCase) return;
+  const env = environments.find((x) => String(x.id) === $("environmentId").value);
+  const variables = { ...(env.variables || {}) };
+  document.querySelectorAll("#parameterFields [data-variable]").forEach((input) => {
+    if (input.value.trim())
+      variables[input.dataset.variable] = typedValue(input.value, input.dataset.variable);
+    else delete variables[input.dataset.variable];
+  });
+  const payload = {
+    name: env.name,
+    base_url: env.base_url,
+    kind: env.kind,
+    headers: env.headers || {},
+    variables,
+  };
+  try {
+    await api("/api/environments/" + env.id, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const c = parameterCase;
+    closeParameters();
+    await load();
+    if (execute && String(env.id) === $("environmentId").value) await runCase(c.id, c.method, c.name);
+    else alert("运行参数已保存到当前环境");
+  } catch (e) {
+    alert(e.message);
+  }
+}
+
+function prettyBody(value) {
+  if (!value) return "（响应体为空）";
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2);
+  } catch {
+    return value;
+  }
+}
+function assertionText(a) {
+  if (a.type === "status") return `状态码等于 ${a.expected}`;
+  if (a.type === "contains") return `响应包含 ${a.expected}`;
+  if (a.type === "json_code") return `JSON code 等于 ${a.expected}`;
+  return a.type || "未知断言";
+}
+function openResult(id) {
+  const r = allRuns.find((x) => x.id === id);
+  if (!r) {
+    alert("未找到这次执行记录");
+    return;
+  }
+  $("resultTitle").textContent =
+    (r.category || "未分类") +
+    " / " +
+    r.case_name +
+    " · " +
+    (r.case_method || "") +
+    " " +
+    (r.case_path || "");
+  $("resultStatus").textContent = r.status === "passed" ? "✓ 通过" : "✕ 失败";
+  $("resultStatus").className = r.status === "passed" ? "ok" : "bad";
+  $("resultHttp").textContent = r.response_status || "未收到响应";
+  $("resultDuration").textContent = r.duration_ms + " ms";
+  $("resultTime").textContent = r.created_at;
+  $("resultUrl").textContent = r.request_url || "旧记录未保存请求地址";
+  $("resultError").textContent = r.error || "";
+  $("resultErrorBlock").style.display = r.error ? "block" : "none";
+  let checks = [];
+  try {
+    checks = JSON.parse(r.assertion_results || "[]");
+  } catch {}
+  $("resultAssertions").innerHTML = checks.length
+    ? checks
+        .map(
+          (a) =>
+            `<div class="${a.passed ? "ok" : "bad"}">${a.passed ? "✓" : "✕"} ${esc(assertionText(a))}</div>`,
+        )
+        .join("")
+    : '<span class="muted">旧记录没有保存断言明细</span>';
+  $("resultHeaders").textContent = prettyBody(r.request_headers) || "旧记录未保存请求头";
+  $("resultParams").textContent = prettyBody(r.request_params) || "旧记录未保存查询参数";
+  $("resultRequestBody").textContent = prettyBody(r.request_body) || "旧记录未保存请求体";
+  $("resultBody").textContent = prettyBody(r.response_body);
+  $("resultModal").classList.add("open");
+}
+function closeResult() {
+  $("resultModal").classList.remove("open");
+}
+async function copyResponse() {
+  try {
+    await navigator.clipboard.writeText($("resultBody").textContent);
+    alert("响应内容已复制");
+  } catch {
+    alert("复制失败，请手动选择响应内容");
+  }
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeResult();
+});
+async function load() {
+  const [envs, cases] = await Promise.all([api("/api/environments"), api("/api/cases")]);
+  environments = envs;
+  allCases = cases;
+  const old = $("environmentId").value;
+  $("environmentId").replaceChildren(
+    ...envs.map((e) => new Option((e.kind === "prod" ? "正式" : "测试") + " · " + e.name, e.id)),
+  );
+  if (envs.some((e) => String(e.id) === old)) $("environmentId").value = old;
+  else {
+    const prod = envs.find((e) => e.kind === "prod" && e.base_url === "https://z.megashot.cn")
+      ?? envs.find((e) => e.kind === "prod");
+    if (prod) $("environmentId").value = prod.id;
+  }
+  await environmentChanged();
+  $("envCount").textContent = envs.length + " 个环境";
+  Object.entries(groupCategory).forEach(
+    ([g, c]) =>
+      ($("count-" + g).textContent = cases.filter((x) => x.module === "直播管理" && x.category === c).length),
+  );
+  renderCases();
+}
+load().catch((e) => alert(e.message));

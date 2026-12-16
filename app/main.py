@@ -6,6 +6,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from fastapi.staticfiles import StaticFiles
 from app.reports import register as register_reports
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -13,6 +14,7 @@ DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(exist_ok=True)
 DB_PATH = DATA_DIR / "platform.db"
 app = FastAPI(title="接口自动化平台", version="0.2.0")
+app.mount("/assets", StaticFiles(directory=ROOT / "web" / "assets"), name="assets")
 TOKEN_STORE: dict[int, dict[str, str]] = {}
 TOKEN_TTL_SECONDS = 12 * 60 * 60
 SCENARIO_TTL_SECONDS = 30 * 60
@@ -59,13 +61,17 @@ def init_db() -> None:
             conn.execute("ALTER TABLE environments ADD COLUMN variables TEXT NOT NULL DEFAULT '{}'")
         if "kind" not in env_cols:
             conn.execute("ALTER TABLE environments ADD COLUMN kind TEXT NOT NULL DEFAULT 'test'")
-            conn.execute("UPDATE environments SET kind='prod' WHERE base_url='https://z.vdirector.cn'")
+            conn.execute("UPDATE environments SET kind='prod' WHERE base_url IN ('https://z.vdirector.cn','https://z.megashot.cn')")
         case_cols = {row[1] for row in conn.execute("PRAGMA table_info(cases)")}
         if "module" not in case_cols:
             conn.execute("ALTER TABLE cases ADD COLUMN module TEXT NOT NULL DEFAULT '直播管理'")
         if "category" not in case_cols:
             conn.execute("ALTER TABLE cases ADD COLUMN category TEXT NOT NULL DEFAULT '直播预约'")
         run_cols = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
+        if "environment_id" not in run_cols:
+            # Older executions have no reliable environment attribution.
+            conn.execute("ALTER TABLE runs ADD COLUMN environment_id INTEGER")
+        conn.execute("CREATE INDEX IF NOT EXISTS runs_by_env ON runs(environment_id, id)")
         if "request_url" not in run_cols:
             conn.execute("ALTER TABLE runs ADD COLUMN request_url TEXT NOT NULL DEFAULT ''")
         if "request_headers" not in run_cols:
@@ -78,14 +84,29 @@ def init_db() -> None:
             conn.execute("ALTER TABLE runs ADD COLUMN assertion_results TEXT NOT NULL DEFAULT '[]'")
         conn.execute("UPDATE cases SET category='直播列表' WHERE name LIKE '直播列表-%'")
         conn.execute("UPDATE cases SET category='直播订单' WHERE name LIKE '直播订单-%'")
-        if conn.execute("SELECT COUNT(*) FROM environments").fetchone()[0] == 0:
-            conn.execute("INSERT INTO environments(name,base_url,headers,variables,kind) VALUES(?,?,?,?,?)",
-                         ("真实环境", "https://z.vdirector.cn", "{}", "{}", "prod"))
-        if conn.execute("SELECT COUNT(*) FROM environments WHERE kind='test'").fetchone()[0] == 0:
-            conn.execute("INSERT INTO environments(name,base_url,headers,variables,kind) VALUES(?,?,?,?,?)",
-                         ("测试环境（待配置）", "", "{}", "{}", "test"))
+        init_environments(conn)
+        recording_target_table(conn)
     for group in GROUPS:
         sync_templates(group)
+
+
+def init_environments(conn: sqlite3.Connection) -> None:
+    # /login is the web page. API paths start at /develop on the same origin.
+    defaults = (
+        ("prod", "正式环境", "https://z.megashot.cn", "真实环境", "https://z.vdirector.cn"),
+        ("test", "测试环境", "https://z.megashot.cn:9022", "测试环境（待配置）", ""),
+    )
+    for kind, name, url, old_name, old_url in defaults:
+        conn.execute(
+            "UPDATE environments SET name=?, base_url=? WHERE kind=? AND name=? AND base_url=? "
+            "AND NOT EXISTS (SELECT 1 FROM auth_profiles WHERE environment_id=environments.id)",
+            (name, url, kind, old_name, old_url),
+        )
+        if not conn.execute("SELECT 1 FROM environments WHERE kind=?", (kind,)).fetchone():
+            conn.execute(
+                "INSERT INTO environments(name,base_url,headers,variables,kind) VALUES(?,?,'{}','{}',?)",
+                (name, url, kind),
+            )
 
 
 class EnvironmentIn(BaseModel):
@@ -524,6 +545,20 @@ def create_case(payload: CaseIn) -> dict[str, Any]:
         return decode(conn.execute("SELECT * FROM cases WHERE id=?", (cur.lastrowid,)).fetchone())
 
 
+@app.put("/api/cases/{case_id}")
+def update_case(case_id: int, payload: CaseIn) -> dict[str, Any]:
+    if not payload.name.strip() or not payload.path.strip():
+        raise HTTPException(422, "用例名称和接口路径不能为空")
+    with db() as conn:
+        changed = conn.execute("""UPDATE cases SET name=?,module=?,category=?,method=?,path=?,headers=?,params=?,body=?,assertions=?
+            WHERE id=?""", (payload.name, payload.module, payload.category, payload.method.upper(), payload.path,
+                             json.dumps(payload.headers, ensure_ascii=False), json.dumps(payload.params, ensure_ascii=False),
+                             payload.body, json.dumps(payload.assertions, ensure_ascii=False), case_id)).rowcount
+        if not changed:
+            raise HTTPException(404, "接口用例不存在")
+        return decode(conn.execute("SELECT * FROM cases WHERE id=?", (case_id,)).fetchone())
+
+
 def assertion_passed(item: dict[str, Any], status: int, body: str) -> bool:
     kind, expected = item.get("type", "status"), item.get("expected")
     if kind == "status": return status == int(expected)
@@ -628,9 +663,9 @@ async def run_case(case_id: int, environment_id: int = 1, allow_write: bool = Fa
     secrets = [token, str(variables.get("voucher_code", ""))]
     with db() as conn:
         cur = conn.execute(
-            """INSERT INTO runs(case_id,status,duration_ms,response_status,response_body,error,request_url,
-               request_headers,request_params,request_body,assertion_results) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-            (case_id, result_status, duration, status, safe_body, error, url,
+            """INSERT INTO runs(environment_id,case_id,status,duration_ms,response_status,response_body,error,request_url,
+               request_headers,request_params,request_body,assertion_results) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (environment_id, case_id, result_status, duration, status, safe_body, error, url,
              request_log_headers(headers), request_log_value(params, secrets),
              request_log_value(body, secrets), json.dumps(checks, ensure_ascii=False)),
         )
@@ -640,12 +675,15 @@ async def run_case(case_id: int, environment_id: int = 1, allow_write: bool = Fa
 
 
 @app.get("/api/runs")
-def list_runs() -> list[dict[str, Any]]:
+def list_runs(environment_id: int | None = None) -> list[dict[str, Any]]:
+    where = "WHERE runs.environment_id = ?" if environment_id is not None else ""
+    params = (environment_id,) if environment_id is not None else ()
     with db() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT runs.*,cases.name AS case_name,cases.category,cases.method AS case_method,"
             "cases.path AS case_path,cases.assertions FROM runs "
-            "JOIN cases ON cases.id=runs.case_id ORDER BY runs.id DESC LIMIT 100"
+            f"JOIN cases ON cases.id=runs.case_id {where} ORDER BY runs.id DESC LIMIT 100",
+            params,
         )]
 
 
@@ -679,7 +717,7 @@ CREATE_LIVE_FIELDS = [
 
 CREATE_RECORDING_FIELDS = [
     {"name": "recording_name", "label": "录像名称", "required": True, "hint": "创建录像所需名称"},
-    {"name": "store_id", "label": "场地 ID", "required": True, "default": 30, "hint": "创建录像所需场地 ID"},
+    {"name": "store_id", "label": "场地 ID", "required": True, "default": 300, "hint": "创建录像所需场地 ID"},
     {"name": "start_time", "label": "录像开始时间", "required": True, "hint": "格式：YYYY-MM-DD HH:mm:ss"},
     {"name": "end_time", "label": "录像结束时间", "required": True, "hint": "必须晚于开始时间"},
     {"name": "voucher_code", "label": "凭证码", "required": True, "default": "VP2026110985535A6DG5ZCFF7FX", "hint": "payment_type=voucher 时必填"},
@@ -792,16 +830,34 @@ async def execute_create_recording_scenario(session: dict[str, Any]) -> dict[str
         result.update(name="创建录像", method="POST", path="/develop/recordings")
         session["steps"].append(result)
         if result["status"] != "passed": return scenario_result(session, "failed", message="创建录像失败")
-        variables["recording_id"] = read_json_path(result["json"], "data.id")
-        save_recording_target(session, result["json"])
+        recording_id = recording_identifier(read_json_path(result["json"], "data"))
+        variables["recording_id"] = recording_id
+        version = save_recording_target(session, recording_id)
+        if recording_id:
+            result["association"] = f"已关联录像 ID：{recording_id}"
         result = await scenario_request(client, "GET", base + "/develop/recordings", headers,
                                         params={"page_num": 1, "page_size": 20, "type": "video"})
         result.update(name="查询录像列表", method="GET", path="/develop/recordings?page_num=1&page_size=20&type=video",
                       association="查询参数固定为 page_num=1、page_size=20、type=video")
         session["steps"].append(result)
         if result["status"] != "passed": return scenario_result(session, "failed", message="查询录像列表失败")
+        if not recording_id:
+            recording_id = match_recording(read_json_path(result["json"], "data"), variables)
+            if recording_id:
+                with db() as conn:
+                    updated = conn.execute(
+                        "UPDATE recording_targets SET recording_id=?, status='ready' "
+                        "WHERE environment_id=? AND version=? AND status='missing_id'",
+                        (recording_id, session["environment_id"], version),
+                    ).rowcount
+                if not updated:
+                    return scenario_result(session, "failed", message="关联目标已变化，请核对最新录像")
+                variables["recording_id"] = recording_id
+                result["association"] = f"按名称、场地和起止时间唯一匹配录像 ID：{recording_id}"
     SCENARIO_SESSIONS.pop(session["id"], None)
-    return scenario_result(session, "passed", message="创建录像场景执行完成")
+    if not recording_id:
+        return scenario_result(session, "failed", message="录像已创建，未能唯一关联录像 ID。请核查录像列表，勿重复创建。")
+    return scenario_result(session, "passed", message=f"创建录像成功，已关联录像 ID：{recording_id}")
 
 
 @app.get("/api/scenarios/create-live")
@@ -854,31 +910,63 @@ async def run_create_recording_scenario(payload: ScenarioRunIn) -> dict[str, Any
     return await execute_create_recording_scenario(session)
 
 
+def recording_identifier(data):
+    if not isinstance(data, dict):
+        return None
+    value = data.get("recording_id")
+    if value in (None, ""):
+        value = data.get("id")
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return None
+    value = str(value)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", value) or not value.strip("0"):
+        return None
+    return value
+
+
+def match_recording(data, variables):
+    if isinstance(data, dict):
+        data = next((data[k] for k in ("list", "items", "records", "recordings")
+                     if isinstance(data.get(k), list)), None)
+    if not isinstance(data, list):
+        return None
+    keys = ("recording_name", "store_id", "start_time", "end_time")
+    matches = [item for item in data if isinstance(item, dict)
+               and all(str(item.get(k)) == str(variables[k]) for k in keys)]
+    return recording_identifier(matches[0]) if len(matches) == 1 else None
+
+
 def recording_target_table(conn):
+    # SQLite integer affinity can silently change opaque IDs such as 00123 or 12e3.
+    columns = conn.execute("PRAGMA table_info(recording_targets)").fetchall()
+    migrate = any(col["name"] == "recording_id" and col["type"].upper() == "INTEGER" for col in columns)
+    if migrate:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        conn.execute("ALTER TABLE recording_targets RENAME TO recording_targets_old")
     conn.execute("""CREATE TABLE IF NOT EXISTS recording_targets (
         environment_id INTEGER PRIMARY KEY, version TEXT NOT NULL, base_url TEXT NOT NULL,
-        recording_id INTEGER, name TEXT NOT NULL, status TEXT NOT NULL)""")
+        recording_id TEXT, name TEXT NOT NULL, status TEXT NOT NULL)""")
+    if migrate:
+        conn.execute("""INSERT INTO recording_targets
+            SELECT environment_id, version, base_url, CAST(recording_id AS TEXT), name, status
+            FROM recording_targets_old""")
+        conn.execute("DROP TABLE recording_targets_old")
 
 
-def save_recording_target(session, response):
-    # Only IDs explicitly returned by this creation are eligible; never use an order ID or list position.
-    recording_id = read_json_path(response, "data.recording_id")
-    if recording_id is None:
-        recording_id = read_json_path(response, "data.id")
-    if isinstance(recording_id, bool) or not str(recording_id).isdigit() or int(recording_id) <= 0:
-        recording_id = None
+def save_recording_target(session, recording_id):
+    version = uuid.uuid4().hex
     with db() as conn:
-        recording_target_table(conn)
         conn.execute("INSERT OR REPLACE INTO recording_targets VALUES(?,?,?,?,?,?)", (
-            session["environment_id"], uuid.uuid4().hex, session["environment"]["base_url"],
+            session["environment_id"], version, session["environment"]["base_url"],
             recording_id, str(session["variables"].get("recording_name", "")),
             "ready" if recording_id else "missing_id"))
+    return version
 
 
 @app.get("/api/scenarios/cancel-recording")
 def get_recording_target(environment_id: int):
     with db() as conn:
-        recording_target_table(conn)
         row = conn.execute("SELECT * FROM recording_targets WHERE environment_id=?", (environment_id,)).fetchone()
     return dict(row) if row else {"status": "empty"}
 
@@ -967,7 +1055,6 @@ async def cancel_recording_scenario(payload: CancelRecordingIn):
     if not payload.allow_write:
         raise HTTPException(403, "请确认取消所显示的录像")
     with db() as conn:
-        recording_target_table(conn)
         row = conn.execute("SELECT * FROM recording_targets WHERE environment_id=?", (payload.environment_id,)).fetchone()
         env_row = conn.execute("SELECT * FROM environments WHERE id=?", (payload.environment_id,)).fetchone()
     if not row or not env_row:
@@ -988,8 +1075,16 @@ async def cancel_recording_scenario(payload: CancelRecordingIn):
         result = await scenario_request(client, "POST", env["base_url"].rstrip("/") + path,
             {**env.get("headers", {}), "Authorization": f"Bearer {token}"})
     parsed = result.pop("json", None)
-    if not isinstance(parsed, dict) or parsed.get("code") != 200:
+    data = read_json_path(parsed, "data")
+    if (read_json_path(parsed, "code") != 200 or not isinstance(data, dict)
+            or str(data.get("recording_id")) != target["recording_id"]
+            or data.get("recording_status") != "cancelled"
+            or data.get("video_status", "cancelled") != "cancelled"):
         result["status"] = "failed"
+        result.setdefault("error", "取消响应未确认目标录像 ID 和取消状态")
+    refund = read_json_path(parsed, "data.refund_apply.message")
+    if isinstance(refund, str):
+        result["refund_message"] = refund
     with db() as conn:
         conn.execute("UPDATE recording_targets SET status=? WHERE environment_id=? AND version=?",
                      ("cancelled" if result["status"] == "passed" else "check_required", payload.environment_id, payload.version))

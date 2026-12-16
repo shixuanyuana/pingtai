@@ -1,424 +1,416 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>接口自动化平台</title>
-  <style>
-    :root{font-family:Inter,"Microsoft YaHei",sans-serif;color:#e7eefc;background:#080d1b}*{box-sizing:border-box}
-    body{margin:0;min-height:100vh;background:radial-gradient(900px 520px at 92% -10%,#1f4a77 0,transparent 62%),#080d1b}
-    header{height:76px;padding:0 28px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #273653;background:#09101ed9}
-    .brand{display:flex;align-items:center;gap:12px}.logo{width:40px;height:40px;display:grid;place-items:center;border-radius:12px;font-weight:900;background:linear-gradient(145deg,#0ea5e9,#2563eb)}
-    h1{font-size:21px;margin:0}h2{font-size:17px;margin:0 0 16px}.muted{color:#8fa1bf;font-size:13px}.shell{display:grid;grid-template-columns:230px 1fr;min-height:calc(100vh - 76px)}
-    aside{padding:22px 16px;border-right:1px solid #273653;background:#09101eaa}.module{padding:0 10px 10px;color:#e6f4ff;font-size:14px;font-weight:800}.nav{display:block;width:100%;margin:5px 0;padding:11px 13px;text-align:left;border:0;border-radius:9px;background:transparent;color:#92a7c5;cursor:pointer}.nav:hover{background:#12223b}.nav.active{color:#dff7ff;background:#15375b;border-left:3px solid #44c7f4}.count{float:right;padding:2px 7px;border-radius:10px;background:#243b5b;font-size:11px}
-    main{padding:22px;min-width:0}.topline{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}.breadcrumb{font-size:14px;color:#9ab0cc}.breadcrumb strong{color:#fff}.actions{display:flex;gap:8px}
-    button{border:0;border-radius:9px;padding:9px 13px;cursor:pointer;font-weight:700;background:linear-gradient(135deg,#54d5ff,#3594ee);color:#06243d}button.secondary{background:#172742;color:#c9def8;border:1px solid #304866}
-    .grid{display:grid;grid-template-columns:340px 1fr;gap:16px}.card{padding:18px;border:1px solid #253a59;border-radius:15px;background:linear-gradient(145deg,#121c31e8,#0a1120e8)}.wide{grid-column:1/-1}
-    label{display:block;color:#a8bad2;font-size:13px}input,select,textarea{width:100%;margin:6px 0 12px;padding:9px 10px;border:1px solid #2b4162;border-radius:8px;background:#0b1426;color:#e7eefc}textarea{min-height:72px;font-family:Consolas,monospace}.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.status{font-size:12px;color:#8fa1bf;margin:8px 0}.ready{color:#70dda0}
-    table{width:100%;border-collapse:collapse}th,td{padding:11px 9px;text-align:left;border-bottom:1px solid #293b55;vertical-align:top}th{color:#8fc8fa;font-size:12px}.tag{display:inline-block;padding:3px 7px;border-radius:12px;background:#123b61;color:#80daf8;font-size:12px}.post{background:#4b2f19;color:#ffbf74}.ok{color:#76e7a3}.bad{color:#ff9fa4}pre{max-width:520px;max-height:150px;overflow:auto;white-space:pre-wrap;font-size:11px;color:#b8cce2}.empty{padding:38px;text-align:center;color:#8295b3;border:1px dashed #304866;border-radius:10px}
-    details{margin:10px 0}summary{cursor:pointer;color:#9fb5d1}.section-title{display:flex;align-items:center;justify-content:space-between}.category-info{color:#8295b3;font-size:12px;margin-top:-10px;margin-bottom:15px}
-    .result-btn{margin-left:6px;background:#172742;color:#c9def8;border:1px solid #426185}.result-btn:disabled{opacity:.4;cursor:not-allowed}
-    .account-only,.create-only,.scenario-only{display:none;grid-column:1/-1;max-width:920px}.account-only.active,.create-only.active,.scenario-only.active{display:block}.api-only.hidden{display:none}.account-note{padding:12px;margin:12px 0;border:1px solid #294567;border-radius:9px;background:#0c1b30;color:#9db3d0;font-size:12px}.token-actions{display:flex;gap:8px;flex-wrap:wrap}.danger{background:#3b1d28!important;color:#ffb2bf!important;border:1px solid #6d3040!important}
-    .scenario-flow{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin:16px 0}.scenario-step{padding:13px;border:1px solid #304866;border-radius:10px;background:#0b172a}.scenario-step b{display:block;color:#e8f6ff}.scenario-step span{display:block;margin-top:6px;color:#8fc8fa;font:12px Consolas,monospace}.scenario-step small{display:block;margin-top:7px;color:#8fa1bf}.scenario-result{margin-top:18px;padding:14px;border:1px solid #304866;border-radius:10px;background:#091321}.scenario-run{margin-top:16px}.scenario-run h3{margin:0 0 7px;font-size:14px}.scenario-run pre{max-width:none;margin:8px 0 0}.write-check{display:flex;align-items:center;gap:8px;margin:12px 0;color:#ffcf8b;font-size:13px}.write-check input{width:auto;margin:0}
-    .modal{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;padding:24px;background:#020713c7}.modal.open{display:flex}.modal-card{width:min(900px,96vw);max-height:90vh;overflow:auto;padding:22px;border:1px solid #375479;border-radius:16px;background:#0b1426;box-shadow:0 24px 80px #000a}.modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.modal-head h2{margin:0}.close{font-size:22px;padding:4px 10px;background:transparent;color:#b9cbe1;border:1px solid #304866}.result-meta{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:18px 0}.meta{padding:10px;border-radius:9px;background:#111f35}.meta span{display:block;color:#8499b7;font-size:11px;margin-bottom:5px}.result-block{margin-top:14px}.result-block h3{font-size:13px;color:#9fc8ec;margin:0 0 7px}.response{max-width:none;max-height:390px;min-height:100px;padding:14px;border:1px solid #273e5e;border-radius:9px;background:#050c17;color:#c7daee}.url{word-break:break-all;color:#8fd9f6;font-family:Consolas,monospace;font-size:12px}
-    .parameter-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}.parameter-help{margin:4px 0 14px;color:#8fa1bf;font-size:12px}.request-detail summary{color:#9fc8ec;font-weight:700;cursor:pointer}.request-detail pre{max-width:none;max-height:260px;padding:12px;border:1px solid #273e5e;border-radius:9px;background:#050c17;color:#c7daee}
-    @media(max-width:900px){.shell{grid-template-columns:1fr}aside{display:flex;gap:5px;overflow:auto;border-right:0}.module{display:none}.nav{white-space:nowrap}.grid{grid-template-columns:1fr}.card{grid-column:auto}}
-  </style>
-</head>
-<body>
-<header><div class="brand"><div class="logo">QA</div><div><h1>接口自动化平台</h1><div class="muted">赛事云导播 · 用例管理与执行</div></div></div><span id="envCount" class="tag">加载中</span></header>
-<div class="shell">
-  <aside>
-    <div class="module">账号设置</div>
-    <button id="accountNav" class="nav" onclick="showAccountPage()">账号与登录</button>
-    <div class="module">用例管理</div>
-    <button id="createNav" class="nav" onclick="showCreatePage()">新增接口用例</button>
-    <div class="module">场景编排</div>
-    <button id="scenarioNav" class="nav" onclick="showScenarioPage()">创建直播场景</button>
-    <button id="recordingScenarioNav" class="nav" onclick="showRecordingScenarioPage()">创建录像场景</button>
-    <button class="nav" id="cancelRecordingNav" onclick="showCancelRecording()">取消录像场景</button>
-    <button class="nav" id="deleteLiveNav" onclick="showDeleteLive()">删除直播场景</button>
-    <button class="nav" id="venueNav" onclick="showVenueScenario()">添加球馆和场地场景</button>
-    <button class="nav" id="deleteVenueNav" onclick="showDeleteVenue()">删除场地和球馆场景</button>
-    <button class="nav" id="deviceCreateNav" onclick="showDeviceCreate()">创建设备并关联场地</button>
-    <button class="nav" id="deviceDeleteNav" onclick="showDeviceDelete()">删除本次设备场景</button>
-    <div class="module">▾ 直播管理</div>
-    <button class="nav category-nav active" data-group="reservation" data-category="直播预约">直播预约 <span id="count-reservation" class="count">0</span></button>
-    <button class="nav category-nav" data-group="match" data-category="直播列表">直播列表 <span id="count-match" class="count">0</span></button>
-    <button class="nav category-nav" data-group="order" data-category="直播订单">直播订单 <span id="count-order" class="count">0</span></button>
-    <button class="nav category-nav" data-group="shop" data-category="球馆管理">球馆管理 <span id="count-shop" class="count">0</span></button>
-    <button class="nav category-nav" data-group="store" data-category="场地管理">场地管理 <span id="count-store" class="count">0</span></button>
-    <button class="nav category-nav" data-group="device" data-category="相机管理">相机管理 <span id="count-device" class="count">0</span></button>
-  </aside>
-  <main>
-    <div id="apiTopline" class="topline api-only"><div class="breadcrumb">直播管理 / <strong id="currentCategory">直播预约</strong></div><div class="actions"><button class="secondary" onclick="syncCurrent()">同步当前目录接口</button><button onclick="runSuite()">运行当前查询套件</button></div></div>
-    <div class="grid">
-      <section id="accountCard" class="card account-only">
-        <h2>环境与账号登录</h2>
-        <div class="account-note">登录资料保存在本机数据库中。密码只保存 SHA-256 摘要，不保存明文；Token 有效期按 12 小时管理，到期后会自动重新登录刷新。</div>
-        <label>当前环境<select id="environmentId" onchange="environmentChanged()"></select></label>
-        <div class="row"><label>环境名称<input id="envName"></label><label>类型<select id="envKind"><option value="test">测试</option><option value="prod">真实</option></select></label></div>
-        <label>Base URL<input id="baseUrl" placeholder="https://test.example.com"></label>
-        <details><summary>环境变量与公共请求头</summary><label>公共请求头 JSON<textarea id="envHeaders">{}</textarea></label><label>环境变量 JSON<textarea id="envVariables">{}</textarea></label></details>
-        <button class="secondary" onclick="saveEnv()">保存环境</button>
-        <hr style="border:0;border-top:1px solid #293b55;margin:18px 0">
-        <div class="row"><label>账号<input id="loginUsername" autocomplete="username"></label><label>密码<input id="loginPassword" type="password" autocomplete="current-password" placeholder="首次保存或更换密码时填写"></label></div>
-        <label>当前 Token<input id="savedToken" readonly placeholder="尚未获取"></label>
-        <div id="tokenStatus" class="status">尚未保存登录资料</div>
-        <div class="token-actions"><button onclick="acquireToken()">保存账号并登录</button><button class="secondary" onclick="refreshToken()">立即刷新 Token</button><button class="danger" onclick="clearLogin()">清除登录资料</button></div>
-      </section>
-      <section id="createCard" class="card create-only">
-        <h2>新增接口用例</h2>
-        <div class="account-note">用例保存后，可在左侧对应的业务目录中查看和执行。</div>
-        <label>归属目录<select id="caseCategory"><option>直播预约</option><option>直播列表</option><option>直播订单</option><option>球馆管理</option><option>场地管理</option><option>相机管理</option></select></label>
-        <label>用例名称<input id="caseName" placeholder="例如：预约退款"></label>
-        <div class="row"><label>请求方法<select id="method"><option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option></select></label><label>接口路径<input id="path" placeholder="/develop/..."></label></div>
-        <label>请求参数 JSON<textarea id="params">{}</textarea></label><label>请求体 JSON 或文本<textarea id="body"></textarea></label>
-        <label>断言 JSON<textarea id="assertions">[{"type":"status","expected":200}]</textarea></label><button onclick="saveCase()">保存到所选目录</button>
-      </section>
-      <section id="scenarioCard" class="card scenario-only">
-        <div class="section-title"><h2>创建直播场景</h2><span class="tag">按顺序执行</span></div>
-        <div class="account-note">本场景会在当前所选环境创建预约和直播数据：创建预约订单 → 创建直播 → 查询直播列表。预约响应中的 <code>data.auth_code</code> 会自动填到创建直播的 <code>server_sn</code>。</div>
-        <div class="scenario-flow" id="scenarioFlow"></div>
-        <div id="scenarioFields" class="parameter-fields"></div>
-        <label class="write-check"><input type="checkbox" id="scenarioWriteConfirm">我确认在当前所选环境创建预约和直播数据</label>
-        <button class="scenario-run" onclick="runCreateLiveScenario()">开始创建直播场景</button>
-        <div id="scenarioResult" class="scenario-result muted">填写参数后开始执行。若预约订单暂未返回授权码，场景会暂停，填写授权码后继续，不会重复创建预约。</div>
-      </section>
-      <section id="recordingScenarioCard" class="card scenario-only">
-        <div class="section-title"><h2>创建录像场景</h2><span class="tag">按顺序执行</span></div>
-        <div class="account-note">本场景会在当前所选环境创建录像数据：创建录像 → 查询录像列表。列表请求固定使用 <code>page_num=1</code>、<code>page_size=20</code>、<code>type=video</code>。</div>
-        <div class="scenario-flow" id="recordingScenarioFlow"></div>
-        <div id="recordingScenarioFields" class="parameter-fields"></div>
-        <label class="write-check"><input type="checkbox" id="recordingScenarioWriteConfirm">我确认在当前所选环境创建录像数据</label>
-        <button class="scenario-run" onclick="runCreateRecordingScenario()">开始创建录像场景</button>
-        <div id="recordingScenarioResult" class="scenario-result muted">填写录像名称、场地和时间后开始执行。</div>
-      </section>
-      <section class="card wide api-only">
-        <div class="section-title"><h2 id="caseHeading">直播预约接口</h2><span id="caseTotal" class="tag">0 个接口</span></div>
-        <div class="category-info">这里只展示当前目录下的接口用例；点击左侧目录可切换。</div><div id="cases"></div>
-      </section>
-      <section class="card wide api-only">
-        <h2>pytest 测试报告</h2>
-        <label>运行范围<select id="reportScope"><option value="all">全部目录的用例</option><option value="current">当前目录的用例</option></select></label>
-        <label class="write-check"><input type="checkbox" id="reportAllowWrite">执行写入类用例（会创建、修改或删除当前环境的数据）</label>
-        <button id="reportStart" onclick="startPytestReport()">运行 pytest 并生成报告</button>
-        <div id="reportMessage" role="status"></div><div id="reportList"></div>
-      </section>
-      <section class="card wide api-only"><h2>最近运行结果</h2><div id="runs"></div></section>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>接口自动化平台</title>
+    <link rel="stylesheet" href="/assets/platform.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <div class="logo">QA</div>
+        <div>
+          <h1>接口自动化平台</h1>
+          <div class="muted">赛事云导播 · 接口测试与场景冒烟测试</div>
+        </div>
+      </div>
+      <div class="environment-select">
+        <label>当前执行环境<select id="environmentId" onchange="environmentChanged()"></select></label
+        ><span id="envCount" class="tag">加载中</span>
+      </div>
+    </header>
+    <nav class="workspace-tabs" aria-label="测试工作区">
+      <button
+        id="apiWorkspaceTab"
+        class="workspace-tab active"
+        aria-pressed="true"
+        onclick="openApiWorkspace()"
+      >
+        接口测试</button
+      ><button id="smokeWorkspaceTab" class="workspace-tab" aria-pressed="false" onclick="showSmokeHome()">
+        场景冒烟测试
+      </button>
+    </nav>
+    <div class="shell">
+      <aside>
+        <div class="module">账号设置</div>
+        <button id="accountNav" class="nav" onclick="showAccountPage()">账号与登录</button>
+        <div class="module api-nav">接口用例维护</div>
+        <button id="createNav" class="nav api-nav" onclick="showCreatePage()">新增接口用例</button>
+        <div id="smokeNavigation" class="smoke-nav workspace-hidden">
+          <div class="module">场景冒烟测试</div>
+          <button id="smokeHomeNav" class="nav" onclick="showSmokeHome()">全部业务场景</button>
+          <button id="scenarioNav" class="nav" onclick="showScenarioPage()">创建直播场景</button>
+          <button class="nav" id="deleteLiveNav" onclick="showDeleteLive()">删除直播场景</button>
+          <button id="recordingScenarioNav" class="nav" onclick="showRecordingScenarioPage()">
+            创建录像场景
+          </button>
+          <button class="nav" id="cancelRecordingNav" onclick="showCancelRecording()">取消录像场景</button>
+          <button class="nav" id="venueNav" onclick="showVenueScenario()">添加球馆和场地场景</button>
+          <button class="nav" id="deleteVenueNav" onclick="showDeleteVenue()">删除场地和球馆场景</button>
+          <button class="nav" id="deviceCreateNav" onclick="showDeviceCreate()">创建设备并关联场地</button>
+          <button class="nav" id="deviceDeleteNav" onclick="showDeviceDelete()">删除本次设备场景</button>
+        </div>
+        <div id="apiNavigation" class="api-nav">
+          <div class="module">接口目录</div>
+          <button class="nav category-nav active" data-group="reservation" data-category="直播预约">
+            直播预约 <span id="count-reservation" class="count">0</span>
+          </button>
+          <button class="nav category-nav" data-group="match" data-category="直播列表">
+            直播列表 <span id="count-match" class="count">0</span>
+          </button>
+          <button class="nav category-nav" data-group="order" data-category="直播订单">
+            直播订单 <span id="count-order" class="count">0</span>
+          </button>
+          <button class="nav category-nav" data-group="shop" data-category="球馆管理">
+            球馆管理 <span id="count-shop" class="count">0</span>
+          </button>
+          <button class="nav category-nav" data-group="store" data-category="场地管理">
+            场地管理 <span id="count-store" class="count">0</span>
+          </button>
+          <button class="nav category-nav" data-group="device" data-category="相机管理">
+            相机管理 <span id="count-device" class="count">0</span>
+          </button>
+        </div>
+      </aside>
+      <main>
+        <div class="workspace-banner">
+          <div>
+            <h2 id="workspaceTitle">接口测试</h2>
+            <p id="workspaceDescription">按接口维护请求、参数与断言，独立执行并查看接口测试报告。</p>
+          </div>
+          <button id="smokeBack" class="secondary workspace-hidden" onclick="showSmokeHome()">
+            返回全部场景
+          </button>
+        </div>
+        <div id="apiTopline" class="topline api-only">
+          <div class="breadcrumb">接口测试 / <strong id="currentCategory">直播预约</strong></div>
+          <div class="actions">
+            <button class="secondary" onclick="syncCurrent()">同步当前目录接口</button
+            ><button onclick="runSuite()">运行目录查询套件</button>
+          </div>
+        </div>
+        <div class="grid">
+          <section id="accountCard" class="card account-only">
+            <h2>环境与账号登录</h2>
+            <div class="account-note">
+              登录资料保存在本机数据库中。密码只保存 SHA-256 摘要，不保存明文；Token 有效期按 12
+              小时管理，到期后会自动重新登录刷新。
+            </div>
+            <div class="row">
+              <label>环境名称<input id="envName" /></label
+              ><label
+                >类型<select id="envKind">
+                  <option value="test">测试</option>
+                  <option value="prod">正式</option>
+                </select></label
+              >
+            </div>
+            <label>Base URL<input id="baseUrl" placeholder="https://test.example.com" /></label>
+            <details>
+              <summary>环境变量与公共请求头</summary>
+              <label>公共请求头 JSON<textarea id="envHeaders">{}</textarea></label
+              ><label>环境变量 JSON<textarea id="envVariables">{}</textarea></label>
+            </details>
+            <button class="secondary" onclick="saveEnv()">保存环境</button>
+            <hr style="border: 0; border-top: 1px solid #293b55; margin: 18px 0" />
+            <div class="row">
+              <label>账号<input id="loginUsername" autocomplete="username" /></label
+              ><label
+                >密码<input
+                  id="loginPassword"
+                  type="password"
+                  autocomplete="current-password"
+                  placeholder="首次保存或更换密码时填写"
+              /></label>
+            </div>
+            <label>当前 Token<input id="savedToken" readonly placeholder="尚未获取" /></label>
+            <div id="tokenStatus" class="status">尚未保存登录资料</div>
+            <div class="token-actions">
+              <button onclick="acquireToken()">保存账号并登录</button
+              ><button class="secondary" onclick="refreshToken()">立即刷新 Token</button
+              ><button class="danger" onclick="clearLogin()">清除登录资料</button>
+            </div>
+          </section>
+          <section id="createCard" class="card create-only">
+            <h2 id="caseEditorTitle">新增接口用例</h2>
+            <div class="account-note">用例保存后，可在左侧对应的业务目录中查看和执行。</div>
+            <label
+              >归属目录<select id="caseCategory">
+                <option>直播预约</option>
+                <option>直播列表</option>
+                <option>直播订单</option>
+                <option>球馆管理</option>
+                <option>场地管理</option>
+                <option>相机管理</option>
+              </select></label
+            >
+            <label>用例名称<input id="caseName" placeholder="例如：预约退款" /></label>
+            <div class="row">
+              <label
+                >请求方法<select id="method">
+                  <option>GET</option>
+                  <option>POST</option>
+                  <option>PUT</option>
+                  <option>PATCH</option>
+                  <option>DELETE</option>
+                  <option>HEAD</option>
+                  <option>OPTIONS</option>
+                </select></label
+              ><label>接口路径<input id="path" placeholder="/develop/..." /></label>
+            </div>
+            <label>请求头 JSON<textarea id="caseHeaders">{}</textarea></label
+            ><label>请求参数 JSON<textarea id="params">{}</textarea></label
+            ><label>请求体 JSON 或文本<textarea id="body"></textarea></label>
+            <label>断言 JSON<textarea id="assertions">[{"type":"status","expected":200}]</textarea></label
+            ><button id="caseSave" onclick="saveCase()">保存到所选目录</button
+            ><button class="secondary" onclick="openApiWorkspace()">返回接口目录</button>
+          </section>
+          <section id="smokeHome" class="smoke-home">
+            <div class="scenario-catalog" id="scenarioCatalog"></div>
+          </section>
+          <section id="scenarioCard" class="card scenario-only">
+            <div class="section-title">
+              <h2>创建直播场景</h2>
+              <span class="tag">按顺序执行</span>
+            </div>
+            <div class="account-note">
+              本场景会在当前所选环境创建预约和直播数据：创建预约订单 → 创建直播 → 查询直播列表。预约响应中的
+              <code>data.auth_code</code> 会自动填到创建直播的 <code>server_sn</code>。
+            </div>
+            <div class="scenario-flow" id="scenarioFlow"></div>
+            <div id="scenarioFields" class="parameter-fields"></div>
+            <label class="write-check"
+              ><input
+                type="checkbox"
+                id="scenarioWriteConfirm"
+              />我确认在当前所选环境创建预约和直播数据</label
+            >
+            <button class="scenario-run" onclick="runCreateLiveScenario()">开始创建直播场景</button>
+            <div id="scenarioResult" class="scenario-result muted">
+              填写参数后开始执行。若预约订单暂未返回授权码，场景会暂停，填写授权码后继续，不会重复创建预约。
+            </div>
+          </section>
+          <section id="recordingScenarioCard" class="card scenario-only">
+            <div class="section-title">
+              <h2>创建录像场景</h2>
+              <span class="tag">按顺序执行</span>
+            </div>
+            <div class="account-note">
+              本场景会在当前所选环境创建录像数据：创建录像 → 查询录像列表。列表请求固定使用
+              <code>page_num=1</code>、<code>page_size=20</code>、<code>type=video</code>。
+            </div>
+            <div class="scenario-flow" id="recordingScenarioFlow"></div>
+            <div id="recordingScenarioFields" class="parameter-fields"></div>
+            <label class="write-check"
+              ><input
+                type="checkbox"
+                id="recordingScenarioWriteConfirm"
+              />我确认在当前所选环境创建录像数据</label
+            >
+            <button class="scenario-run" onclick="runCreateRecordingScenario()">开始创建录像场景</button>
+            <div id="recordingScenarioResult" class="scenario-result muted">
+              填写录像名称、场地和时间后开始执行。
+            </div>
+          </section>
+          <section class="card wide api-only">
+            <div class="section-title">
+              <h2 id="caseHeading">直播预约接口</h2>
+              <span aria-live="polite" id="caseTotal" class="tag">0 个接口</span>
+            </div>
+            <div class="filters">
+              <input
+                type="search"
+                id="caseSearch"
+                placeholder="搜索名称、路径或方法"
+                aria-label="搜索当前目录"
+              />
+              <select id="caseFilter" aria-label="最近执行结果">
+                <option value="">全部结果</option>
+                <option value="passed">最近通过</option>
+                <option value="failed">最近失败</option>
+                <option value="none">暂无记录</option>
+              </select>
+              <button class="secondary" id="resetFilters">重置</button>
+            </div>
+            <div id="cases"></div>
+          </section>
+          <section class="card wide api-only">
+            <h2>接口测试报告 · pytest / Allure</h2>
+            <label
+              >运行范围<select id="reportScope">
+                <option value="all">全部目录的用例</option>
+                <option value="current">当前目录的用例</option>
+              </select></label
+            >
+            <label class="write-check"
+              ><input
+                type="checkbox"
+                id="reportAllowWrite"
+              />执行写入类用例（会创建、修改或删除当前环境的数据）</label
+            >
+            <button id="reportStart" onclick="startPytestReport()">运行 pytest 并生成报告</button>
+            <div id="reportMessage" role="status"></div>
+            <div id="reportList"></div>
+          </section>
+          <section class="card wide api-only">
+            <h2>单接口运行记录 · 当前环境最近 100 条</h2>
+            <div id="runs"></div>
+          </section>
+        </div>
+      </main>
     </div>
-  </main>
-</div>
-<div id="resultModal" class="modal" onclick="if(event.target===this)closeResult()">
-  <div class="modal-card">
-    <div class="modal-head"><h2>接口执行结果</h2><button class="close" onclick="closeResult()">×</button></div>
-    <div id="resultTitle" class="muted"></div>
-    <div class="result-meta">
-      <div class="meta"><span>执行结论</span><strong id="resultStatus">-</strong></div>
-      <div class="meta"><span>HTTP 状态码</span><strong id="resultHttp">-</strong></div>
-      <div class="meta"><span>响应耗时</span><strong id="resultDuration">-</strong></div>
-      <div class="meta"><span>执行时间</span><strong id="resultTime">-</strong></div>
+    <div id="resultModal" class="modal" onclick="if (event.target === this) closeResult();">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2>接口执行结果</h2>
+          <button class="close" onclick="closeResult()">×</button>
+        </div>
+        <div id="resultTitle" class="muted"></div>
+        <div class="result-meta">
+          <div class="meta"><span>执行结论</span><strong id="resultStatus">-</strong></div>
+          <div class="meta"><span>HTTP 状态码</span><strong id="resultHttp">-</strong></div>
+          <div class="meta"><span>响应耗时</span><strong id="resultDuration">-</strong></div>
+          <div class="meta"><span>执行时间</span><strong id="resultTime">-</strong></div>
+        </div>
+        <div class="result-block">
+          <h3>请求地址</h3>
+          <div id="resultUrl" class="url">-</div>
+        </div>
+        <div id="resultErrorBlock" class="result-block">
+          <h3>错误信息</h3>
+          <pre id="resultError" class="response"></pre>
+        </div>
+        <div class="result-block">
+          <h3>断言检查</h3>
+          <div id="resultAssertions"></div>
+        </div>
+        <details class="result-block request-detail" open>
+          <summary>实际发送的请求参数</summary>
+          <div class="result-block">
+            <h3>请求头（敏感字段已隐藏）</h3>
+            <pre id="resultHeaders"></pre>
+          </div>
+          <div class="result-block">
+            <h3>查询参数</h3>
+            <pre id="resultParams"></pre>
+          </div>
+          <div class="result-block">
+            <h3>请求体</h3>
+            <pre id="resultRequestBody"></pre>
+          </div>
+        </details>
+        <div class="result-block">
+          <div class="section-title">
+            <h3>原始响应</h3>
+            <button class="secondary" onclick="copyResponse()">复制响应</button>
+          </div>
+          <pre id="resultBody" class="response"></pre>
+        </div>
+      </div>
     </div>
-    <div class="result-block"><h3>请求地址</h3><div id="resultUrl" class="url">-</div></div>
-    <div id="resultErrorBlock" class="result-block"><h3>错误信息</h3><pre id="resultError" class="response"></pre></div>
-    <div class="result-block"><h3>断言检查</h3><div id="resultAssertions"></div></div>
-    <details class="result-block request-detail" open><summary>实际发送的请求参数</summary>
-      <div class="result-block"><h3>请求头（敏感字段已隐藏）</h3><pre id="resultHeaders"></pre></div>
-      <div class="result-block"><h3>查询参数</h3><pre id="resultParams"></pre></div>
-      <div class="result-block"><h3>请求体</h3><pre id="resultRequestBody"></pre></div>
-    </details>
-    <div class="result-block"><div class="section-title"><h3>原始响应</h3><button class="secondary" onclick="copyResponse()">复制响应</button></div><pre id="resultBody" class="response"></pre></div>
-  </div>
-</div>
-<div id="parameterModal" class="modal" onclick="if(event.target===this)closeParameters()">
-  <div class="modal-card" style="width:min(720px,96vw)">
-    <div class="modal-head"><h2>填写运行参数</h2><button class="close" onclick="closeParameters()">×</button></div>
-    <div id="parameterTitle" class="muted"></div>
-    <p class="parameter-help">参数会保存到当前环境，下一次执行相同或其他使用该变量的接口时会自动带入。创建预约订单会默认回显已保存的场地和凭证码，开始时间为当前时间，结束时间自动加一小时。</p>
-    <div id="parameterFields" class="parameter-fields"></div>
-    <div id="parameterEmpty" class="empty" style="display:none">该接口没有可填写的环境变量。</div>
-    <div class="actions" style="margin-top:18px"><button class="secondary" onclick="saveParameters(false)">仅保存参数</button><button onclick="saveParameters(true)">保存并执行</button></div>
-  </div>
-</div>
-<section id="cancelRecordingDialog" class="card scenario-only">
-  <h2>取消录像场景</h2>
-  <p>自动关联当前环境最近一次创建成功的录像。</p>
-  <pre id="cancelRecordingTarget" style="max-width:none"></pre>
-  <button id="cancelRecordingRun" onclick="runCancelRecording()">取消这条录像</button>
-  <button class="secondary" onclick="showAccountPage()">关闭</button>
-  <pre id="cancelRecordingResult" style="max-width:none;max-height:350px"></pre>
-</section>
-<section id="deleteLiveDialog" class="card scenario-only">
-  <h2>删除直播场景</h2>
-  <p>关联当前环境最近创建的直播，按顺序删除预约、结束球局。</p>
-  <pre id="deleteLiveTarget" style="max-width:none"></pre>
-  <button id="deleteLiveRun" onclick="runDeleteLive()">删除这场直播</button>
-  <button class="secondary" onclick="showAccountPage()">关闭</button>
-  <pre id="deleteLiveResult" style="max-width:none;max-height:400px"></pre>
-</section>
-<section id="venueCard" class="card scenario-only">
-  <h2>添加球馆和场地场景</h2>
-  <p id="venueEnvironment" class="account-note"></p>
-  <p>1. POST /develop/shops → 提取 data.id → 2. POST /develop/stores（shop_id 自动关联）</p>
-  <form id="venueForm" onsubmit="runVenueScenario(event)">
-    <div class="parameter-fields">
-      <label>球馆名称 *<input name="name" required maxlength="255" placeholder="填写新的球馆名称"></label>
-      <label>场地名称 *<input name="stores_name" required maxlength="255" placeholder="填写子场地名称"></label>
-      <label>球馆状态 *<input name="status" required type="number" step="1" value="1"></label>
-      <label>场地状态 *<input name="stores_status" required type="number" step="1" value="1"></label>
-      <label>场地类型 *<input name="stores_type" required value="11"></label>
+    <div id="parameterModal" class="modal" onclick="if (event.target === this) closeParameters();">
+      <div class="modal-card" style="width: min(720px, 96vw)">
+        <div class="modal-head">
+          <h2>填写运行参数</h2>
+          <button class="close" onclick="closeParameters()">×</button>
+        </div>
+        <div id="parameterTitle" class="muted"></div>
+        <p class="parameter-help">
+          参数会保存到当前环境，下一次执行相同或其他使用该变量的接口时会自动带入。创建预约订单会默认回显已保存的场地和凭证码，开始时间为当前时间，结束时间自动加一小时。
+        </p>
+        <div id="parameterFields" class="parameter-fields"></div>
+        <div id="parameterEmpty" class="empty" style="display: none">该接口没有可填写的环境变量。</div>
+        <div class="actions" style="margin-top: 18px">
+          <button class="secondary" onclick="saveParameters(false)">仅保存参数</button
+          ><button onclick="saveParameters(true)">保存并执行</button>
+        </div>
+      </div>
     </div>
-    <details><summary>可选参数</summary><div class="parameter-fields">
-      <label>城市/区域 ID（逗号分隔）<input name="city_ids" placeholder="例如 110000,110100,110101；可留空"></label>
-      <label>地址<input name="address"></label><label>联系电话<input name="phone" type="tel"></label>
-      <label>场地业务类型<input name="field_type" value="1"></label>
-    </div></details>
-    <label class="write-check"><input name="confirm_write" type="checkbox" required>确认在所显示的环境创建球馆和子场地</label>
-    <button id="venueRun" type="submit">开始添加球馆和场地</button>
-  </form>
-  <div id="venueResult" class="scenario-result" aria-live="polite">请先填写必填项。</div>
-</section>
-<section id="deleteVenueCard" class="card scenario-only">
-  <h2>删除场地和球馆场景</h2>
-  <p>关联当前环境最近一次添加的球馆和子场地。先删除场地，成功后再删除球馆。</p>
-  <pre id="deleteVenueTarget" style="max-width:none"></pre>
-  <button id="deleteVenueRun" onclick="runDeleteVenue()" disabled>删除关联场地和球馆</button>
-  <pre id="deleteVenueResult" style="max-width:none;max-height:450px" aria-live="polite"></pre>
-</section>
-<section id="deviceCreateCard" class="card scenario-only">
-  <h2>创建设备并关联场地</h2>
-  <pre id="deviceVenueTarget" style="max-width:none"></pre>
-  <p class="account-note">自动使用当前环境最近创建成功的球馆和场地。创建时提交 shop_id 和 store_id 完成关联；设备 ID 从创建响应读取。</p>
-  <label>设备名称<input id="deviceName" placeholder="填写设备名称" maxlength="255"></label>
-  <label>设备编号<input id="deviceSn" placeholder="填写本次测试设备的唯一编号" maxlength="255"></label>
-  <label>阿里云设备<select id="deviceAliyun"><option value="false">否</option><option value="true">是</option></select></label>
-  <button id="deviceCreateRun" disabled onclick="createLinkedDevice()">创建设备并关联</button>
-  <pre id="deviceCreateResult" style="max-width:none;max-height:450px"></pre>
-</section>
-<section id="deviceDeleteCard" class="card scenario-only">
-  <h2>删除本次设备场景</h2>
-  <p>选择设备创建记录，自动删除该记录返回的设备 ID。</p>
-  <label>当前环境设备记录<select id="deviceDeleteRecords"></select></label>
-  <button id="deviceDeleteRun" disabled onclick="deleteCreatedDevice()">删除该次创建的设备</button>
-  <pre id="deviceDeleteResult" style="max-width:none;max-height:450px"></pre>
-</section>
-<script>
-let deviceVenueTarget=null, deviceDeleteEnvironment=null;
-async function showDeviceCreate(){
-  activatePage('deviceCreateCard','deviceCreateNav');deviceVenueTarget=null;$('deviceCreateRun').disabled=true;
-  const environmentId=Number($('environmentId').value),env=environments.find(e=>e.id===environmentId);
-  try{
-    const context=await api('/api/scenarios/create-device?environment_id='+environmentId),target=context.target;
-    if(!context.ready)throw new Error('请先在当前环境成功创建球馆和场地');
-    deviceVenueTarget={...target,environment_id:environmentId};
-    $('deviceVenueTarget').textContent=`环境：${env.name} · ${env.base_url}\n球馆：${target.shop_name}（${target.shop_id}）\n场地：${target.store_name}（${target.store_id}）`;
-    $('deviceCreateRun').disabled=false;
-  }catch(e){$('deviceVenueTarget').textContent=e.message}
-}
-async function createLinkedDevice(){
-  const target=deviceVenueTarget;if(!target||$('deviceCreateRun').disabled)return;
-  const body={environment_id:target.environment_id,venue_version:target.version,device_name:$('deviceName').value.trim(),device_sn:$('deviceSn').value.trim(),is_aliyun:$('deviceAliyun').value==='true',allow_write:true};
-  if(!body.device_name||!body.device_sn){alert('请填写设备名称和编号');return}
-  if(!confirm(`确认在 ${target.base_url} 创建设备并关联到场地 ${target.store_name}（${target.store_id}）？`))return;
-  $('deviceCreateRun').disabled=true;
-  try{const result=await api('/api/scenarios/create-device/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});$('deviceCreateResult').textContent=(result.status==='ready'?'设备已创建并提交场地关联，可进入删除设备场景。\n':'创建未确认成功，请检查结果。\n')+JSON.stringify(result,null,2)}
-  catch(e){$('deviceCreateResult').textContent=e.message}
-  finally{$('deviceCreateRun').disabled=false}
-}
-async function showDeviceDelete(){
-  activatePage('deviceDeleteCard','deviceDeleteNav');$('deviceDeleteRun').disabled=true;$('deviceDeleteRecords').replaceChildren();
-  deviceDeleteEnvironment=Number($('environmentId').value);
-  try{const reports=await api('/api/scenarios/delete-device?environment_id='+deviceDeleteEnvironment);
-    const env=environments.find(e=>e.id===deviceDeleteEnvironment);
-    const ready=reports.filter(r=>r.can_delete);
-    $('deviceDeleteRecords').replaceChildren(...ready.map(r=>new Option(`${r.device_name} · 设备 ${r.device_id} · 球馆 ${r.shop_id} / 场地 ${r.store_id}`,r.run_id)));
-    $('deviceDeleteRun').disabled=!ready.length;$('deviceDeleteResult').textContent=(ready.length?'ID 来自创建响应，请选择要删除的记录。':'没有待删除的本次设备记录')+'\n'+JSON.stringify(reports,null,2);
-  }catch(e){$('deviceDeleteResult').textContent=e.message}
-}
-async function deleteCreatedDevice(){
-  if($('deviceDeleteRun').disabled)return;
-  const choice=$('deviceDeleteRecords').selectedOptions[0];if(!choice||!confirm('确认删除 '+choice.text+'？'))return;
-  $('deviceDeleteRun').disabled=true;
-  try{const result=await api('/api/scenarios/delete-device/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({environment_id:deviceDeleteEnvironment,run_id:choice.value,allow_write:true})});$('deviceDeleteResult').textContent=JSON.stringify(result,null,2)}
-  catch(e){$('deviceDeleteResult').textContent=e.message}
-}
-let deleteVenueTarget=null;
-async function showDeleteVenue(){
-  activatePage('deleteVenueCard','deleteVenueNav');deleteVenueTarget=null;
-  $('deleteVenueRun').disabled=true;$('deleteVenueResult').textContent='';
-  $('deleteVenueTarget').textContent='读取关联数据…';
-  const environmentId=Number($('environmentId').value);
-  try{
-    const target=await api('/api/scenarios/delete-venue?environment_id='+environmentId);
-    const env=environments.find(e=>e.id===environmentId);
-    deleteVenueTarget={...target,environment_id:environmentId};
-    const notes={empty:'请先运行添加球馆和场地场景。',incomplete:'添加场景未完整成功，无法自动删除，请核查创建结果。',deleted:'场地和球馆已经删除。',running:'删除正在执行。',check_required:'上次执行未全部确认成功，请核查结果后处理。'};
-    const ready=target.status==='ready'&&target.base_url===env?.base_url;
-    $('deleteVenueTarget').textContent=`环境：${env?.name||environmentId}\n地址：${env?.base_url||''}\n球馆：${target.shop_name||'—'}（ID ${target.shop_id||'—'}）\n场地：${target.store_name||'—'}（ID ${target.store_id||'—'}）\n${ready?'无需手动填写ID，点击按钮按顺序执行删除。':notes[target.status]||'环境地址已变化，请重新添加。'}`;
-    $('deleteVenueRun').disabled=!ready;
-  }catch(e){$('deleteVenueTarget').textContent=e.message}
-}
-async function runDeleteVenue(){
-  const target=deleteVenueTarget;if(!target||$('deleteVenueRun').disabled)return;
-  $('deleteVenueRun').disabled=true;$('deleteVenueResult').textContent='正在删除场地，成功后将删除球馆…';
-  try{
-    const result=await api('/api/scenarios/delete-venue/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({environment_id:target.environment_id,version:target.version})});
-    $('deleteVenueResult').textContent=(result.status==='passed'?'场地和球馆已删除':'未全部删除成功，请核查以下步骤。')+'\n'+result.steps.map(s=>s.name+' · '+s.status+' · HTTP '+s.http_status+'\n'+s.path+' ids='+JSON.stringify(s.ids)+'\n'+(s.response||s.error||'')).join('\n\n');
-  }catch(e){$('deleteVenueResult').textContent=e.message}
-}
-let venueEnvironmentId=null;
-function showVenueScenario(){
-  activatePage('venueCard','venueNav');
-  venueEnvironmentId=Number($('environmentId').value);
-  const env=environments.find(e=>e.id===venueEnvironmentId);
-  $('venueEnvironment').textContent=`当前环境：${env?.name||'未选择'} · ${env?.base_url||'地址未配置'}`;
-  $('venueForm').elements.confirm_write.checked=false;
-}
-async function runVenueScenario(event){
-  event.preventDefault();const form=$('venueForm');
-  if(!form.reportValidity()||$('venueRun').disabled)return;
-  const values=Object.fromEntries(new FormData(form));
-  const cities=values.city_ids.trim()?values.city_ids.split(/[,，]/).map(s=>s.trim()):[];
-  if(cities.some(s=>!/^\d+$/.test(s))){alert('城市ID请填写数字并用逗号分隔');return}
-  $('venueRun').disabled=true;$('venueResult').textContent='正在创建球馆，成功后自动创建子场地…';
-  try{
-    const result=await api('/api/scenarios/create-venue/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      environment_id:venueEnvironmentId,allow_write:true,name:values.name,stores_name:values.stores_name,
-      status:Number(values.status),stores_status:Number(values.stores_status),stores_type:values.stores_type,
-      field_type:values.field_type,address:values.address,phone:values.phone,city_id:cities.map(Number)
-    })});
-    $('venueResult').innerHTML=`<strong>${esc(result.message)}</strong><p>球馆 ID：${esc(result.shop_id||'—')} · 场地 ID：${esc(result.store_id||'—')}</p>`+
-      result.steps.map(s=>`<div class="scenario-run"><h3>${esc(s.name)} · ${esc(s.status)} · HTTP ${s.http_status}</h3><div>${esc(s.association||'')}</div><pre>${esc(s.response||s.error||'')}</pre></div>`).join('');
-  }catch(e){$('venueResult').textContent='请求未完成，请先核查是否已创建球馆，再决定是否重试。'+e.message}
-  finally{$('venueRun').disabled=false;form.elements.confirm_write.checked=false}
-}
-let deleteLiveTarget=null;
-async function showDeleteLive(){
-  activatePage('deleteLiveDialog','deleteLiveNav');$('deleteLiveRun').disabled=true;
-  $('deleteLiveResult').textContent='';$('deleteLiveTarget').textContent='正在读取关联直播…';
-  try{
-    const environmentId=Number($('environmentId').value);
-    const target=await api('/api/scenarios/delete-live?environment_id='+environmentId);
-    const env=environments.find(e=>e.id===environmentId);
-    deleteLiveTarget={...target,environment_id:environmentId};
-    const messages={empty:'请先运行创建直播场景。',missing_id:'创建响应缺少预约ID或球局ID，无法自动删除。',deleted:'这场直播已处理完成。',running:'正在处理，请勿重复执行。',check_required:'上次执行未全部成功，请核查各步骤结果后处理。'};
-    $('deleteLiveTarget').textContent=`环境：${env?.name||environmentId}\n直播名称：${target.name||'—'}\n预约ID：${target.reservation_id||'—'}\n球局ID：${target.match_id||'—'}\n${target.status==='ready'?'1. DELETE /develop/reservations\n2. POST /develop/matches-end/'+target.match_id:(messages[target.status]||target.status)}`;
-    $('deleteLiveRun').disabled=target.status!=='ready';
-  }catch(e){$('deleteLiveTarget').textContent=e.message}
-}
-async function runDeleteLive(){
-  const target=deleteLiveTarget;if(!target)return;
-  if(!confirm(`确认删除直播“${target.name}”的预约 ${target.reservation_id}，随后结束球局 ${target.match_id}？`))return;
-  $('deleteLiveRun').disabled=true;$('deleteLiveResult').textContent='正在按顺序执行…';
-  try{
-    const result=await api('/api/scenarios/delete-live/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({environment_id:target.environment_id,version:target.version,allow_write:true})});
-    $('deleteLiveResult').textContent=(result.status==='passed'?'删除直播场景完成':'执行未全部成功；后续步骤未执行或未确认成功，请核查')+'\n'+result.steps.map(s=>s.name+' · '+s.status+' · HTTP '+s.http_status+'\n'+(s.response||s.error||'')).join('\n\n');
-  }catch(e){$('deleteLiveResult').textContent=e.message}
-}
-let cancelRecordingTarget=null;
-async function showCancelRecording(){
-  activatePage('cancelRecordingDialog','cancelRecordingNav');$('cancelRecordingRun').disabled=true;
-  $('cancelRecordingResult').textContent='';$('cancelRecordingTarget').textContent='正在读取关联录像…';
-  try{
-    const environmentId=Number($('environmentId').value);
-    const target=await api('/api/scenarios/cancel-recording?environment_id='+environmentId);
-    const env=environments.find(e=>e.id===environmentId);
-    cancelRecordingTarget={...target,environment_id:environmentId};
-    const messages={empty:'当前环境没有关联录像，请先运行创建录像场景。',missing_id:'创建响应没有可识别的录像ID，不能自动取消。',cancelled:'这条录像已取消。',running:'正在取消，请勿重复操作。',check_required:'上次取消未确认成功，请先核查业务状态。'};
-    $('cancelRecordingTarget').textContent=`环境：${env?.name||environmentId}\n录像名称：${target.name||'—'}\n录像ID：${target.recording_id||'—'}\n${target.status==='ready'?'POST /develop/recordings/cancel/'+target.recording_id:(messages[target.status]||target.status)}`;
-    $('cancelRecordingRun').disabled=target.status!=='ready';
-  }catch(e){$('cancelRecordingTarget').textContent=e.message}
-}
-async function runCancelRecording(){
-  const target=cancelRecordingTarget;if(!target)return;
-  if(!confirm(`确认取消录像“${target.name}”（ID ${target.recording_id}）？`))return;
-  $('cancelRecordingRun').disabled=true;
-  try{
-    const result=await api('/api/scenarios/cancel-recording/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({environment_id:target.environment_id,version:target.version,allow_write:true})});
-    $('cancelRecordingResult').textContent=(result.status==='passed'?'取消成功':'取消未确认成功，请核查业务状态')+'\n'+result.path+'\n'+(result.response||result.error||'');
-  }catch(e){$('cancelRecordingResult').textContent=e.message}
-}
-const $=id=>document.getElementById(id);let environments=[],allCases=[],allRuns=[],currentGroup='reservation',currentCategory='直播预约',globalToken='',scenarioDefinition=null,scenarioSessionId='',scenarioOpenDefaults=null,recordingScenarioDefinition=null,recordingScenarioOpenDefaults=null;
-function activatePage(cardId,navId){
-  document.querySelectorAll('.account-only,.create-only,.scenario-only').forEach(el=>el.classList.toggle('active',el.id===cardId));
-  document.querySelectorAll('.api-only').forEach(el=>el.classList.toggle('hidden',cardId!==null));
-  document.querySelectorAll('.nav').forEach(el=>el.classList.toggle('active',el.id===navId));
-  document.querySelectorAll('.modal.open').forEach(el=>el.classList.remove('open'));
-  window.scrollTo(0,0);
-}
-document.querySelector('main .grid').append($('cancelRecordingDialog'),$('deleteLiveDialog'));
-document.querySelector('main .grid').append($('venueCard'));
-document.querySelector('main .grid').append($('deleteVenueCard'));
-document.querySelector('main .grid').append($('deviceCreateCard'),$('deviceDeleteCard'));
-const groupCategory=Object.fromEntries(Array.from(document.querySelectorAll('.category-nav'), el=>[el.dataset.group,el.dataset.category]));
-function parseJson(id){try{return JSON.parse($(id).value||'{}')}catch{alert(id+' 不是合法 JSON');throw new Error('JSON 格式错误')}}
-async function api(url,options){const r=await fetch(url,options);const d=await r.json();if(!r.ok)throw new Error(d.detail||'请求失败');return d}
-function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-async function startPytestReport(){
-  const env=environments.find(e=>String(e.id)===$('environmentId').value);
-  if(!env)return;
-  const allowWrite=$('reportAllowWrite').checked;
-  if(allowWrite&&!confirm('确认在“'+env.name+'”执行写入类用例？这些接口会创建、修改或删除业务数据。'))return;
-  $('reportStart').disabled=true;
-  try{
-    const report=await api('/api/reports',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({environment_id:env.id,category:$('reportScope').value==='current'?currentCategory:null,allow_write:allowWrite})});
-    $('reportMessage').innerHTML='报告已创建，运行中可查看进度。<a target="_blank" rel="noopener" href="'+esc(report.url)+'">打开本次报告</a>';
-    await loadReports();
-  }catch(e){$('reportMessage').textContent=e.message}finally{$('reportStart').disabled=false}
-}
-async function loadReports(){
-  try{
-    const reports=await api('/api/reports');
-    const labels={running:'运行中',completed:'已完成',error:'执行异常'};
-$('reportList').innerHTML=reports.length?'<table><tr><th>时间 / 环境</th><th>范围</th><th>状态</th><th>结果</th><th>报告</th></tr>'+reports.map(r=>'<tr><td>'+esc(new Date(r.created_at*1000).toLocaleString())+' / '+esc(r.environment_name)+'</td><td>'+esc(r.category||'全部目录')+'</td><td>'+esc(labels[r.status])+' '+r.completed+'/'+r.total+'</td><td>通过 '+r.passed_count+' · 失败 '+r.failed_count+' · 跳过 '+r.skipped_count+' · 错误 '+r.error_count+'</td><td><a target="_blank" rel="noopener" href="'+esc(r.url)+'">查看报告</a> · <a href="/api/reports/\'+esc(r.id)+\'/download?format=html">下载 HTML</a> · <a href="/api/reports/\'+esc(r.id)+\'/download?format=zip">下载 ZIP</a></td></tr>').join('')+'</table>':'<p>生成报告后，可从这里打开历史报告。</p>';
-  }catch(e){$('reportList').textContent=e.message}
-}
-setInterval(loadReports,5000);
-loadReports();
-function hideStandalonePages(){$('accountCard').classList.remove('active');$('createCard').classList.remove('active');$('scenarioCard').classList.remove('active');$('recordingScenarioCard').classList.remove('active');$('accountNav').classList.remove('active');$('createNav').classList.remove('active');$('scenarioNav').classList.remove('active');$('recordingScenarioNav').classList.remove('active')}
-function showApiPage(){activatePage(null,null)}
-function showAccountPage(){activatePage('accountCard','accountNav')}
-function showCreatePage(){activatePage('createCard','createNav');$('caseCategory').value=currentCategory}
-function scenarioTimes(offsetMinutes=0,durationMinutes=60){const start=new Date(Date.now()+offsetMinutes*60*1000);start.setSeconds(0,0);const end=new Date(start.getTime()+durationMinutes*60*1000);const format=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}:00`;return {start_time:format(start),end_time:format(end)}}
-async function showScenarioPage(){activatePage('scenarioCard','scenarioNav');if(!scenarioSessionId)scenarioOpenDefaults={store_id:300,voucher_code:'VP2026110985535A6DG5ZCFF7FX',matches_name:'',device_id:'',...scenarioTimes()};if(!scenarioDefinition)scenarioDefinition=await api('/api/scenarios/create-live');renderScenario()}
-function renderScenario(fields=scenarioDefinition?.fields||[]){$('scenarioFlow').innerHTML=(scenarioDefinition?.steps||[]).map((s,i)=>`<div class="scenario-step"><b>${i+1}. ${esc(s.name)}</b><span>${esc(s.method)} ${esc(s.path)}</span>${s.association?`<small>${esc(s.association)}</small>`:''}</div>`).join('');const env=environments.find(x=>String(x.id)===$('environmentId').value);const values={...(env?.variables||{}),...scenarioOpenDefaults};$('scenarioFields').innerHTML=fields.map(f=>`<label>${esc(f.label)}${f.required?' *':''}<input data-scenario-variable="${esc(f.name)}" value="${esc(values[f.name]??f.default??'')}" placeholder="${esc(f.hint)}" ${f.readonly?'readonly':''}></label>`).join('')}
-async function showRecordingScenarioPage(){activatePage('recordingScenarioCard','recordingScenarioNav');recordingScenarioOpenDefaults={recording_name:'',store_id:30,voucher_code:'VP2026110985535A6DG5ZCFF7FX',...scenarioTimes(30,30)};if(!recordingScenarioDefinition)recordingScenarioDefinition=await api('/api/scenarios/create-recording');renderRecordingScenario()}
-function renderRecordingScenario(fields=recordingScenarioDefinition?.fields||[]){$('recordingScenarioFlow').innerHTML=(recordingScenarioDefinition?.steps||[]).map((s,i)=>`<div class="scenario-step"><b>${i+1}. ${esc(s.name)}</b><span>${esc(s.method)} ${esc(s.path)}</span></div>`).join('');const env=environments.find(x=>String(x.id)===$('environmentId').value);const values={...(env?.variables||{}),...recordingScenarioOpenDefaults};$('recordingScenarioFields').innerHTML=fields.map(f=>`<label>${esc(f.label)}${f.required?' *':''}<input data-recording-scenario-variable="${esc(f.name)}" value="${esc(values[f.name]??f.default??'')}" placeholder="${esc(f.hint)}"></label>`).join('')}
-function recordingScenarioVariables(){const variables={};document.querySelectorAll('[data-recording-scenario-variable]').forEach(input=>{if(input.value.trim())variables[input.dataset.recordingScenarioVariable]=typedValue(input.value)});return variables}
-function renderRecordingScenarioResult(result){$('recordingScenarioResult').className='scenario-result '+(result.state==='passed'?'ok':result.state==='failed'?'bad':'muted');$('recordingScenarioResult').innerHTML=`<strong>${esc(result.message||'场景已更新')}</strong>${result.steps.map((step,index)=>`<div class="scenario-run"><h3>${index+1}. ${esc(step.name)} · ${esc(step.status)} · HTTP ${step.http_status||'-'}</h3>${step.association?`<div class="muted">${esc(step.association)}</div>`:''}${step.error?`<div class="bad">${esc(step.error)}</div>`:''}<pre>${esc(step.response||'')}</pre></div>`).join('')}`}
-async function runCreateRecordingScenario(){const env=environments.find(x=>String(x.id)===$('environmentId').value);if(!env)return;if(!$('recordingScenarioWriteConfirm').checked){alert('请先确认会在当前所选环境创建录像数据');return}try{const result=await api('/api/scenarios/create-recording/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({environment_id:env.id,variables:recordingScenarioVariables(),allow_write:true})});renderRecordingScenarioResult(result)}catch(e){alert(e.message)}}
-function scenarioVariables(){const variables={};document.querySelectorAll('[data-scenario-variable]').forEach(input=>{if(input.value.trim())variables[input.dataset.scenarioVariable]=typedValue(input.value)});return variables}
-function renderScenarioResult(result){$('scenarioResult').className='scenario-result '+(result.state==='passed'?'ok':result.state==='failed'?'bad':'muted');$('scenarioResult').innerHTML=`<strong>${esc(result.message||'场景已更新')}</strong>${result.steps.map((step,index)=>`<div class="scenario-run"><h3>${index+1}. ${esc(step.name)} · ${esc(step.status)} · HTTP ${step.http_status||'-'}</h3>${step.association?`<div class="muted">关联：${esc(step.association)}</div>`:''}${step.error?`<div class="bad">${esc(step.error)}</div>`:''}<pre>${esc(step.response||'')}</pre></div>`).join('')}`;if(result.state==='needs_input'){scenarioSessionId=result.session_id;renderScenario(result.missing);$('scenarioResult').innerHTML+=`<div class="write-check">场景已暂停，请补充上方字段后点击“继续场景”。</div><button onclick="continueCreateLiveScenario()">继续场景</button>`}else if(result.state==='passed'||result.state==='failed'){scenarioSessionId=''}}
-async function runCreateLiveScenario(){const env=environments.find(x=>String(x.id)===$('environmentId').value);if(!env)return;if(!$('scenarioWriteConfirm').checked){alert('请先确认会在当前所选环境创建预约和直播数据');return}try{const result=await api('/api/scenarios/create-live/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({environment_id:env.id,variables:scenarioVariables(),allow_write:true})});renderScenarioResult(result)}catch(e){alert(e.message)}}
-async function continueCreateLiveScenario(){if(!scenarioSessionId){alert('没有可继续的场景');return}if(!$('scenarioWriteConfirm').checked){alert('请先确认会在当前所选环境创建预约和直播数据');return}try{const result=await api('/api/scenarios/create-live/continue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:scenarioSessionId,variables:scenarioVariables(),allow_write:true})});renderScenarioResult(result)}catch(e){alert(e.message)}}
-document.querySelectorAll('.category-nav').forEach(b=>b.onclick=()=>{document.querySelectorAll('.nav').forEach(x=>x.classList.remove('active'));b.classList.add('active');showApiPage();b.classList.add('active');currentGroup=b.dataset.group;currentCategory=b.dataset.category;$('currentCategory').textContent=currentCategory;$('caseCategory').value=currentCategory;renderCases()});
-async function saveEnv(){const id=$('environmentId').value,p={name:$('envName').value,base_url:$('baseUrl').value,kind:$('envKind').value,headers:parseJson('envHeaders'),variables:parseJson('envVariables')};await api('/api/environments/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});await load();alert('环境已保存')}
-function showTokenState(d){globalToken=d.token||'';$('savedToken').value=d.masked_token||'';$('loginUsername').value=d.username||'';$('tokenStatus').className='status'+(d.available===false?'':' ready');if(d.auto_refresh){const expiry=d.expires_at?new Date(d.expires_at*1000).toLocaleString():'待自动刷新';$('tokenStatus').textContent=(d.available===false?'Token 已过期，将自动刷新':'Token 可用')+' · '+d.username+' · 有效至 '+expiry}else{$('tokenStatus').textContent='尚未保存登录资料'}}
-async function acquireToken(){const username=$('loginUsername').value.trim(),password=$('loginPassword').value;if(!username||!password){alert('首次保存登录资料时，请填写账号和密码');return}try{const d=await api('/api/auth/token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({environment_id:Number($('environmentId').value),username,password})});$('loginPassword').value='';showTokenState(d);alert('登录资料已保存，Token 将在 12 小时后自动刷新')}catch(e){alert(e.message)}}
-async function refreshToken(){try{const d=await api('/api/auth/token/ensure?environment_id='+$('environmentId').value+'&force=true',{method:'POST'});showTokenState(d);alert('Token 已刷新')}catch(e){alert(e.message)}}
-async function clearLogin(){if(!confirm('确定清除当前环境保存的账号、密码摘要和 Token 吗？'))return;await api('/api/auth/profile?environment_id='+$('environmentId').value,{method:'DELETE'});globalToken='';$('loginUsername').value='';$('loginPassword').value='';$('savedToken').value='';$('tokenStatus').className='status';$('tokenStatus').textContent='尚未保存登录资料'}
-async function environmentChanged(){const e=environments.find(x=>String(x.id)===$('environmentId').value);if(!e)return;$('envName').value=e.name;$('baseUrl').value=e.base_url;$('envKind').value=e.kind;$('envHeaders').value=JSON.stringify(e.headers||{},null,2);$('envVariables').value=JSON.stringify(e.variables||{},null,2);globalToken='';const s=await api('/api/auth/token/status?environment_id='+e.id);showTokenState(s);if(s.auto_refresh){try{const d=await api('/api/auth/token/ensure?environment_id='+e.id,{method:'POST'});showTokenState(d)}catch(err){$('tokenStatus').className='status bad';$('tokenStatus').textContent='自动刷新失败：'+err.message}}}
-async function saveCase(){await api('/api/cases',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('caseName').value,module:'直播管理',category:$('caseCategory').value,method:$('method').value,path:$('path').value,params:parseJson('params'),body:$('body').value,assertions:parseJson('assertions')})});currentCategory=$('caseCategory').value;currentGroup=Object.keys(groupCategory).find(k=>groupCategory[k]===currentCategory);$('caseName').value='';$('path').value='';$('params').value='{}';$('body').value='';await load();document.querySelector('.category-nav[data-group="'+currentGroup+'"]').click();alert('用例已保存到“'+currentCategory+'”目录')}
-async function syncCurrent(){await api('/api/templates/'+currentGroup,{method:'POST'});await load();alert('“'+currentCategory+'”接口已同步')}
-async function runSuite(){try{const d=await api('/api/suites/'+currentGroup+'/run?environment_id='+$('environmentId').value,{method:'POST'});alert(`${currentCategory}查询套件：${d.passed}/${d.total} 通过`);await load()}catch(e){alert(e.message)}}
-async function runCase(id,method,name){const write=!['GET','HEAD','OPTIONS'].includes(method);if(write&&!confirm('确定执行“'+name+'”？该接口可能写入真实业务数据。'))return;try{const d=await api('/api/cases/'+id+'/run?environment_id='+$('environmentId').value+(write?'&allow_write=true':''),{method:'POST'});await load();openResult(d.id)}catch(e){alert(e.message)}}
-let parameterCase=null;
-function findPlaceholders(value){const text=typeof value==='string'?value:JSON.stringify(value);return [...new Set([...text.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)].map(x=>x[1]))]}
-function reservationOrderDefaults(){const start=new Date();start.setSeconds(0,0);const end=new Date(start.getTime()+60*60*1000);const format=date=>`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')} ${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}:00`;return {start_time:format(start),end_time:format(end)}}
-function parameterDefaults(c,variables){const values={...variables};if(c.method==='POST'&&c.path==='/develop/reservation-orders'){const time=reservationOrderDefaults();values.store_id=variables.store_id??301;values.start_time=time.start_time;values.end_time=time.end_time}return values}
-function openParameters(caseId){const c=allCases.find(x=>x.id===caseId);const env=environments.find(x=>String(x.id)===$('environmentId').value);if(!c||!env)return;parameterCase=c;const keys=findPlaceholders({path:c.path,params:c.params,body:c.body});const values=parameterDefaults(c,env.variables||{});$('parameterTitle').textContent=c.name+' · '+c.method+' '+c.path;$('parameterFields').innerHTML=keys.map(key=>`<label>${esc(key)}<input data-variable="${esc(key)}" value="${esc(values[key]??'')}" placeholder="请输入 ${esc(key)}"></label>`).join('');$('parameterEmpty').style.display=keys.length?'none':'block';$('parameterModal').classList.add('open')}
-function closeParameters(){$('parameterModal').classList.remove('open');parameterCase=null}
-function typedValue(value,key){const v=value.trim();if(['shop_name','stores_name','device_sn','device_name','server_sn','matches_name','auth_code','voucher_code'].includes(key))return v;if(v==='true')return true;if(v==='false')return false;if(/^-?\d+(\.\d+)?$/.test(v))return Number(v);return value}
-async function saveParameters(execute){if(!parameterCase)return;const env=environments.find(x=>String(x.id)===$('environmentId').value);const variables={...(env.variables||{})};document.querySelectorAll('#parameterFields [data-variable]').forEach(input=>{if(input.value.trim())variables[input.dataset.variable]=typedValue(input.value,input.dataset.variable);else delete variables[input.dataset.variable]});const payload={name:env.name,base_url:env.base_url,kind:env.kind,headers:env.headers||{},variables};try{await api('/api/environments/'+env.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const c=parameterCase;closeParameters();await load();if(execute)await runCase(c.id,c.method,c.name);else alert('运行参数已保存到当前环境')}catch(e){alert(e.message)}}
-function renderCases(){const list=allCases.filter(c=>c.module==='直播管理'&&c.category===currentCategory).sort((a,b)=>Number(b.name==='直播预约-创建预约'&&b.method==='POST'&&b.path==='/develop/reservation-orders')-Number(a.name==='直播预约-创建预约'&&a.method==='POST'&&a.path==='/develop/reservation-orders'));$('currentCategory').textContent=currentCategory;$('caseHeading').textContent=currentCategory+'接口';$('caseTotal').textContent=list.length+' 个接口';$('caseCategory').value=currentCategory;const latest=new Map();allRuns.forEach(r=>{if(!latest.has(r.case_id))latest.set(r.case_id,r)});$('cases').innerHTML=list.length?'<table><tr><th>接口名称</th><th>请求</th><th>断言</th><th>操作</th></tr>'+list.map(c=>{const r=latest.get(c.id);return `<tr><td>${esc(c.name)}</td><td><span class="tag ${c.method==='GET'?'':'post'}">${esc(c.method)}</span> ${esc(c.path)}</td><td>${c.assertions.length} 条</td><td><button class="secondary" onclick="openParameters(${c.id})">填写参数</button><button onclick="runCase(${c.id},'${esc(c.method)}','${esc(c.name)}')">执行</button><button class="result-btn" ${r?`onclick="openResult(${r.id})"`:'disabled'}>${r?'查看结果':'暂无结果'}</button></td></tr>`}).join('')+'</table>':'<div class="empty">当前目录还没有接口。点击“同步当前目录接口”，或在上方新增用例。</div>'}
-function renderRuns(runs){$('runs').innerHTML=runs.length?'<table><tr><th>时间</th><th>目录</th><th>用例</th><th>结果</th><th>状态码</th><th>操作</th></tr>'+runs.map(r=>`<tr><td>${esc(r.created_at)}</td><td>${esc(r.category||'-')}</td><td>${esc(r.case_name)}</td><td class="${r.status==='passed'?'ok':'bad'}">${r.status==='passed'?'通过':'失败'}</td><td>${r.response_status||'-'}</td><td><button class="result-btn" onclick="openResult(${r.id})">查看结果</button></td></tr>`).join('')+'</table>':'<div class="empty">暂无运行记录</div>'}
-function prettyBody(value){if(!value)return '（响应体为空）';try{return JSON.stringify(JSON.parse(value),null,2)}catch{return value}}
-function assertionText(a){if(a.type==='status')return `状态码等于 ${a.expected}`;if(a.type==='contains')return `响应包含 ${a.expected}`;if(a.type==='json_code')return `JSON code 等于 ${a.expected}`;return a.type||'未知断言'}
-function openResult(id){const r=allRuns.find(x=>x.id===id);if(!r){alert('未找到这次执行记录');return}$('resultTitle').textContent=(r.category||'未分类')+' / '+r.case_name+' · '+(r.case_method||'')+' '+(r.case_path||'');$('resultStatus').textContent=r.status==='passed'?'✓ 通过':'✕ 失败';$('resultStatus').className=r.status==='passed'?'ok':'bad';$('resultHttp').textContent=r.response_status||'未收到响应';$('resultDuration').textContent=r.duration_ms+' ms';$('resultTime').textContent=r.created_at;$('resultUrl').textContent=r.request_url||'旧记录未保存请求地址';$('resultError').textContent=r.error||'';$('resultErrorBlock').style.display=r.error?'block':'none';let checks=[];try{checks=JSON.parse(r.assertion_results||'[]')}catch{}$('resultAssertions').innerHTML=checks.length?checks.map(a=>`<div class="${a.passed?'ok':'bad'}">${a.passed?'✓':'✕'} ${esc(assertionText(a))}</div>`).join(''):'<span class="muted">旧记录没有保存断言明细</span>';$('resultHeaders').textContent=prettyBody(r.request_headers)||'旧记录未保存请求头';$('resultParams').textContent=prettyBody(r.request_params)||'旧记录未保存查询参数';$('resultRequestBody').textContent=prettyBody(r.request_body)||'旧记录未保存请求体';$('resultBody').textContent=prettyBody(r.response_body);$('resultModal').classList.add('open')}
-function closeResult(){$('resultModal').classList.remove('open')}
-async function copyResponse(){try{await navigator.clipboard.writeText($('resultBody').textContent);alert('响应内容已复制')}catch{alert('复制失败，请手动选择响应内容')}}
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closeResult()});
-async function load(){const [envs,cases,runs]=await Promise.all([api('/api/environments'),api('/api/cases'),api('/api/runs')]);environments=envs;allCases=cases;allRuns=runs;const old=$('environmentId').value;$('environmentId').replaceChildren(...envs.map(e=>new Option((e.kind==='prod'?'真实':'测试')+' · '+e.name,e.id)));if(envs.some(e=>String(e.id)===old))$('environmentId').value=old;else{const test=envs.find(e=>e.kind==='test');if(test)$('environmentId').value=test.id}await environmentChanged();$('envCount').textContent=envs.length+' 个环境';Object.entries(groupCategory).forEach(([g,c])=>$('count-'+g).textContent=cases.filter(x=>x.module==='直播管理'&&x.category===c).length);renderCases();renderRuns(runs)}
-load().catch(e=>alert(e.message));
-</script>
-</body></html>
+    <section id="cancelRecordingDialog" class="card scenario-only">
+      <h2>取消录像场景</h2>
+      <p>自动关联当前环境最近一次创建成功的录像。</p>
+      <pre id="cancelRecordingTarget" style="max-width: none"></pre>
+      <button id="cancelRecordingRun" onclick="runCancelRecording()">取消这条录像</button>
+      <button class="secondary" onclick="showAccountPage()">关闭</button>
+      <pre id="cancelRecordingResult" style="max-width: none; max-height: 350px"></pre>
+    </section>
+    <section id="deleteLiveDialog" class="card scenario-only">
+      <h2>删除直播场景</h2>
+      <p>关联当前环境最近创建的直播，按顺序删除预约、结束球局。</p>
+      <pre id="deleteLiveTarget" style="max-width: none"></pre>
+      <button id="deleteLiveRun" onclick="runDeleteLive()">删除这场直播</button>
+      <button class="secondary" onclick="showAccountPage()">关闭</button>
+      <pre id="deleteLiveResult" style="max-width: none; max-height: 400px"></pre>
+    </section>
+    <section id="venueCard" class="card scenario-only">
+      <h2>添加球馆和场地场景</h2>
+      <p id="venueEnvironment" class="account-note"></p>
+      <p>1. POST /develop/shops → 提取 data.id → 2. POST /develop/stores（shop_id 自动关联）</p>
+      <form id="venueForm" onsubmit="runVenueScenario(event)">
+        <div class="parameter-fields">
+          <label
+            >球馆名称 *<input name="name" value="自动球馆" required maxlength="255" placeholder="填写新的球馆名称"
+          /></label>
+          <label
+            >场地名称 *<input name="stores_name" value="自动场地" required maxlength="255" placeholder="填写子场地名称"
+          /></label>
+          <label>球馆状态 *<input name="status" required type="number" step="1" value="1" /></label>
+          <label>场地状态 *<input name="stores_status" required type="number" step="1" value="1" /></label>
+          <label>场地类型 *<input name="stores_type" required value="11" /></label>
+        </div>
+        <details>
+          <summary>可选参数</summary>
+          <div class="parameter-fields">
+            <label
+              >城市/区域 ID（逗号分隔）<input name="city_ids" placeholder="例如 110000,110100,110101；可留空"
+            /></label>
+            <label>地址<input name="address" /></label
+            ><label>联系电话<input name="phone" type="tel" /></label>
+            <label>场地业务类型<input name="field_type" value="1" /></label>
+          </div>
+        </details>
+        <label class="write-check"
+          ><input name="confirm_write" type="checkbox" required />确认在所显示的环境创建球馆和子场地</label
+        >
+        <button id="venueRun" type="submit">开始添加球馆和场地</button>
+      </form>
+      <div id="venueResult" class="scenario-result" aria-live="polite">请核对环境和名称，确认后开始创建。</div>
+    </section>
+    <section id="deleteVenueCard" class="card scenario-only">
+      <h2>删除场地和球馆场景</h2>
+      <p>关联当前环境最近一次添加的球馆和子场地。先删除场地，成功后再删除球馆。</p>
+      <pre id="deleteVenueTarget" style="max-width: none"></pre>
+      <button id="deleteVenueRun" onclick="runDeleteVenue()" disabled>删除关联场地和球馆</button>
+      <pre id="deleteVenueResult" style="max-width: none; max-height: 450px" aria-live="polite"></pre>
+    </section>
+    <section id="deviceCreateCard" class="card scenario-only">
+      <h2>创建设备并关联场地</h2>
+      <pre id="deviceVenueTarget" style="max-width: none"></pre>
+      <p class="account-note">
+        自动使用当前环境最近创建成功的球馆和场地。创建时提交 shop_id 和 store_id 完成关联；设备 ID
+        从创建响应读取。
+      </p>
+      <label>设备名称<input id="deviceName" placeholder="填写设备名称" maxlength="255" /></label>
+      <label>设备编号<input id="deviceSn" placeholder="填写本次测试设备的唯一编号" maxlength="255" /></label>
+      <label
+        >阿里云设备<select id="deviceAliyun">
+          <option value="false">否</option>
+          <option value="true">是</option>
+        </select></label
+      >
+      <button id="deviceCreateRun" disabled onclick="createLinkedDevice()">创建设备并关联</button>
+      <pre id="deviceCreateResult" style="max-width: none; max-height: 450px"></pre>
+    </section>
+    <section id="deviceDeleteCard" class="card scenario-only">
+      <h2>删除本次设备场景</h2>
+      <p>选择设备创建记录，自动删除该记录返回的设备 ID。</p>
+      <label>当前环境设备记录<select id="deviceDeleteRecords"></select></label>
+      <button id="deviceDeleteRun" disabled onclick="deleteCreatedDevice()">删除该次创建的设备</button>
+      <pre id="deviceDeleteResult" style="max-width: none; max-height: 450px"></pre>
+    </section>
+    <script src="/assets/cases.js"></script>
+    <script src="/assets/platform.js"></script>
+  </body>
+</html>
