@@ -501,6 +501,7 @@ function esc(v) {
 async function startPytestReport() {
   const env = environments.find((e) => String(e.id) === $("environmentId").value);
   if (!env) return;
+  if (!$("reportScope").value) return alert("当前目录没有可批量执行的核心用例，请重新选择运行范围");
   const allowWrite = $("reportAllowWrite").checked;
   if (allowWrite && !confirm("确认在“" + env.name + "”执行写入类用例？这些接口会创建、修改或删除业务数据。"))
     return;
@@ -566,12 +567,23 @@ function showAccountPage() {
   $("workspaceTitle").textContent = "环境与账号";
   $("workspaceDescription").textContent = "配置两个测试工作区共用的执行环境与登录鉴权。";
 }
+function prepareEditor(item) {
+  const select = $("caseCategory");
+  select.querySelector("[data-doc-option]")?.remove();
+  select.disabled = item?.module === docModule;
+  if (select.disabled) {
+    const option = new Option(item.category, item.category);
+    option.dataset.docOption = "true";
+    select.append(option);
+  }
+}
 function showCreatePage() {
+  prepareEditor();
   editingCaseId = null;
   activatePage("createCard", "createNav");
   $("caseEditorTitle").textContent = "新增接口用例";
   $("caseSave").textContent = "保存到所选目录";
-  $("caseCategory").value = currentCategory;
+  $("caseCategory").value = currentGroup === "all" ? "直播预约" : currentCategory;
   $("caseName").value = "";
   $("method").value = "GET";
   $("path").value = "";
@@ -583,6 +595,7 @@ function showCreatePage() {
 function editCase(id) {
   const item = allCases.find((c) => c.id === id);
   if (!item) return;
+  prepareEditor(item);
   editingCaseId = id;
   activatePage("createCard", "createNav");
   $("caseEditorTitle").textContent = "编辑接口用例";
@@ -781,16 +794,14 @@ async function continueCreateLiveScenario() {
     alert(e.message);
   }
 }
-document.querySelectorAll(".category-nav").forEach(
-  (button) =>
-    (button.onclick = () => {
-      currentGroup = button.dataset.group;
-      currentCategory = button.dataset.category;
-      $("caseCategory").value = currentCategory;
-      resetFilters();
-      openApiWorkspace();
-    }),
-);
+$("apiNavigation").onclick = event => {
+  const button = event.target.closest(".category-nav");
+  if (!button) return;
+  currentGroup = button.dataset.group;
+  currentCategory = button.dataset.category;
+  resetFilters();
+  openApiWorkspace();
+};
 async function saveEnv() {
   const id = $("environmentId").value,
     p = {
@@ -867,6 +878,16 @@ async function clearLogin() {
   $("tokenStatus").textContent = "尚未保存登录资料";
 }
 let environmentVersion = 0;
+$("envKind").onchange = () => {
+  const target = environments.find(env => env.kind === $("envKind").value);
+  if (target) {
+    $("environmentId").value = String(target.id);
+  } else {
+    alert("未找到对应环境，请检查环境配置");
+  }
+  return environmentChanged();
+};
+
 async function environmentChanged() {
   const version = ++environmentVersion;
   const env = environments.find((item) => String(item.id) === $("environmentId").value);
@@ -881,6 +902,7 @@ async function environmentChanged() {
   lastEnvironmentId = env.id;
   globalToken = "";
   if (switched) {
+    $("loginUsername").value = "";
     scenarioSessionId = "";
     scenarioOpenDefaults = null;
     $("reportAllowWrite").checked = false;
@@ -928,7 +950,7 @@ async function saveCase() {
   try {
     const payload = {
       name: $("caseName").value.trim(),
-      module: "直播管理",
+      module: allCases.find(c => c.id === editingCaseId)?.module || "直播管理",
       category: $("caseCategory").value,
       method: $("method").value,
       path: $("path").value.trim(),
@@ -944,8 +966,8 @@ async function saveCase() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    currentCategory = payload.category;
-    currentGroup = Object.keys(groupCategory).find((key) => groupCategory[key] === currentCategory);
+    currentCategory = payload.module === docModule ?
+      allCases.find(c=>c.id===editingCaseId).display_category : payload.category;
     editingCaseId = null;
     resetFilters();
     await load();
@@ -959,9 +981,9 @@ async function saveCase() {
 }
 async function syncCurrent() {
   const category = currentCategory;
-  if (!confirm("同步“" + category + "”会覆盖同名内置用例的修改，确定继续？")) return;
+  if (!confirm("同步“" + category + "”只补齐缺失的核心模板，确定继续？")) return;
   try {
-    await api("/api/templates/" + currentGroup, { method: "POST" });
+    await api("/api/templates/" + currentGroup + "?overwrite=false", { method: "POST" });
     await load();
     alert("“" + category + "”接口已同步");
   } catch (error) {
@@ -981,7 +1003,8 @@ async function runSuite() {
   }
 }
 const pendingCases = new Set();
-async function runCase(id, method, name) {
+const recentDetails = new Map();
+async function runCase(id, method, name, inputs = null) {
   if (pendingCases.has(id)) return;
   const write = !["GET", "HEAD", "OPTIONS"].includes(method);
   if (write && !confirm("确定执行“" + name + "”？该接口可能写入真实业务数据。")) return;
@@ -994,8 +1017,12 @@ async function runCase(id, method, name) {
         "/run?environment_id=" +
         $("environmentId").value +
         (write ? "&allow_write=true" : ""),
-      { method: "POST" },
+      inputs ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(inputs) } : { method: "POST" },
     );
+    if (d.request_params !== undefined) {
+      recentDetails.set(d.id, d);
+      if (recentDetails.size > 10) recentDetails.delete(recentDetails.keys().next().value);
+    }
     await load();
     if (allRuns.some((row) => row.id === d.id)) openResult(d.id);
   } catch (e) {
@@ -1045,6 +1072,11 @@ function openParameters(caseId) {
   const env = environments.find((x) => String(x.id) === $("environmentId").value);
   if (!c || !env) return;
   parameterCase = c;
+  const imported = c.module === docModule;
+  $("parameterModal").querySelector(".parameter-help").hidden = imported;
+  $("parameterModal").querySelector(".actions button").hidden = imported;
+  $("parameterModal").querySelector(".actions button:last-child").textContent = imported ? "执行本次请求" : "保存并执行";
+  if (imported) return openDocInputs(c);
   const keys = findPlaceholders({ path: c.path, params: c.params, body: c.body });
   const values = parameterDefaults(c, env.variables || {});
   $("parameterTitle").textContent = c.name + " · " + c.method + " " + c.path;
@@ -1062,12 +1094,16 @@ function openParameters(caseId) {
 }
 function closeParameters() {
   $("parameterModal").classList.remove("open");
+  if (parameterCase?.module === docModule) $("parameterFields").replaceChildren();
   parameterCase = null;
 }
 function typedValue(value, key) {
   const v = value.trim();
   if (
     [
+      "order_no",
+      "order_number",
+      "recording_name",
       "recording_id",
       "highlight_name",
       "perspective_type",
@@ -1089,6 +1125,7 @@ function typedValue(value, key) {
 }
 async function saveParameters(execute) {
   if (!parameterCase) return;
+  if (parameterCase.module === docModule) return submitDocInputs(parameterCase);
   if (execute) {
     for (const field of document.querySelectorAll("#parameterFields input[required]")) {
       if (!field.reportValidity()) return;
@@ -1133,17 +1170,21 @@ function prettyBody(value) {
   }
 }
 function assertionText(a) {
+  if (a.type === "http_2xx") return `HTTP 2xx · 实际 ${a.actual || "未收到响应"}`;
+  if (a.type === "success") return `业务 success 应为 true · 实际 ${a.actual}`;
   if (a.type === "status") return `状态码等于 ${a.expected}`;
   if (a.type === "contains") return `响应包含 ${a.expected}`;
-  if (a.type === "json_code") return `JSON code 等于 ${a.expected}`;
+  if (a.type === "json_code") return `业务码应为 ${a.expected}` + ("actual" in a ? ` · 实际 ${a.actual}` : "");
   return a.type || "未知断言";
 }
 function openResult(id) {
-  const r = allRuns.find((x) => x.id === id);
-  if (!r) {
+  const row = allRuns.find((x) => x.id === id);
+  if (!row) {
     alert("未找到这次执行记录");
     return;
   }
+  const r = { ...row, ...recentDetails.get(id) };
+  const archived = r.response_body === "文档用例仅保留状态和断言结果";
   $("resultTitle").textContent =
     (r.category || "未分类") +
     " / " +
@@ -1162,8 +1203,11 @@ function openResult(id) {
   $("resultErrorBlock").style.display = r.error ? "block" : "none";
   let checks = [];
   try {
-    checks = JSON.parse(r.assertion_results || "[]");
+    checks = Array.isArray(r.assertion_results) ? r.assertion_results : JSON.parse(r.assertion_results || "[]");
   } catch {}
+  if (r.status === "passed" && ((archived && !checks.length) || (checks.length === 1 && checks[0].type === "http_2xx"))) {
+    $("resultStatus").textContent = "仅 HTTP 通过";
+  }
   $("resultAssertions").innerHTML = checks.length
     ? checks
         .map(
@@ -1173,9 +1217,11 @@ function openResult(id) {
         .join("")
     : '<span class="muted">旧记录没有保存断言明细</span>';
   $("resultHeaders").textContent = prettyBody(r.request_headers) || "旧记录未保存请求头";
-  $("resultParams").textContent = prettyBody(r.request_params) || "旧记录未保存查询参数";
-  $("resultRequestBody").textContent = prettyBody(r.request_body) || "旧记录未保存请求体";
-  $("resultBody").textContent = prettyBody(r.response_body);
+  $("resultParams").textContent = r.request_params === "{}" ? "本次未发送查询参数" : prettyBody(r.request_params);
+  $("resultRequestBody").textContent = r.request_body ? prettyBody(r.request_body) : "本次未发送请求体";
+  $("resultBody").textContent = archived ? "历史记录未保存请求和响应正文，请重新执行查看。" : prettyBody(r.response_body);
+  $("resultModal").querySelector(".request-detail").hidden = archived;
+  $("resultModal").querySelector(".request-detail").open = true;
   $("resultModal").classList.add("open");
 }
 function closeResult() {
@@ -1195,6 +1241,7 @@ document.addEventListener("keydown", (e) => {
 async function load() {
   const [envs, cases] = await Promise.all([api("/api/environments"), api("/api/cases")]);
   environments = envs;
+  await loadDirectory(cases);
   allCases = cases;
   const old = $("environmentId").value;
   $("environmentId").replaceChildren(
@@ -1208,10 +1255,7 @@ async function load() {
   }
   await environmentChanged();
   $("envCount").textContent = envs.length + " 个环境";
-  Object.entries(groupCategory).forEach(
-    ([g, c]) =>
-      ($("count-" + g).textContent = cases.filter((x) => x.module === "直播管理" && x.category === c).length),
-  );
+
   renderCases();
 }
 load().catch((e) => alert(e.message));

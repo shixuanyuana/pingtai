@@ -7,7 +7,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
-from app import highlight
+from app import catalog, highlight
 from app.reports import register as register_reports
 from app.smoke_reports import register as register_smoke_reports
 
@@ -23,7 +23,7 @@ SCENARIO_TTL_SECONDS = 30 * 60
 SCENARIO_SESSIONS: dict[str, dict[str, Any]] = {}
 
 MODULE = "直播管理"
-CATEGORIES = {"reservation": "直播预约", "match": "直播列表", "order": "直播订单",
+CATEGORIES = {"reservation": "直播预约", "match": "直播列表", "order": "直播订单", "video_order": "录像订单",
               "shop": "球馆管理", "store": "场地管理", "device": "相机管理", "highlight": "录像集锦"}
 
 register_reports(app, lambda: DB_PATH)
@@ -70,6 +70,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE cases ADD COLUMN module TEXT NOT NULL DEFAULT '直播管理'")
         if "category" not in case_cols:
             conn.execute("ALTER TABLE cases ADD COLUMN category TEXT NOT NULL DEFAULT '直播预约'")
+            conn.execute("UPDATE cases SET category='直播列表' WHERE name LIKE '直播列表-%'")
+            conn.execute("UPDATE cases SET category='直播订单' WHERE name LIKE '直播订单-%'")
         run_cols = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
         if "environment_id" not in run_cols:
             # Older executions have no reliable environment attribution.
@@ -85,12 +87,12 @@ def init_db() -> None:
             conn.execute("ALTER TABLE runs ADD COLUMN request_body TEXT NOT NULL DEFAULT ''")
         if "assertion_results" not in run_cols:
             conn.execute("ALTER TABLE runs ADD COLUMN assertion_results TEXT NOT NULL DEFAULT '[]'")
-        conn.execute("UPDATE cases SET category='直播列表' WHERE name LIKE '直播列表-%'")
-        conn.execute("UPDATE cases SET category='直播订单' WHERE name LIKE '直播订单-%'")
         init_environments(conn)
         recording_target_table(conn)
     for group in GROUPS:
-        sync_templates(group)
+        sync_templates(group, overwrite=False)
+    with db() as conn:
+        catalog.supplement(conn)
 
 
 def init_environments(conn: sqlite3.Connection) -> None:
@@ -420,15 +422,18 @@ def delete_auth_profile(environment_id: int) -> dict[str, bool]:
     return {"ok": True}
 
 
+@app.get("/api/catalog")
+def backend_catalog():
+    with db() as conn:
+        return catalog.catalog(conn)
+
+
 @app.get("/api/cases")
 def list_cases(module: str | None = None, category: str | None = None) -> list[dict[str, Any]]:
-    sql, values = "SELECT * FROM cases WHERE 1=1", []
-    if module:
-        sql += " AND module=?"; values.append(module)
-    if category:
-        sql += " AND category=?"; values.append(category)
     with db() as conn:
-        return [decode(r) for r in conn.execute(sql + " ORDER BY id DESC", values)]
+        return [{**decode(row), "display_category": group}
+                for row, group in catalog.directory(conn)
+                if (not module or row["module"] == module) and (not category or group == category)]
 
 
 def t(name: str, method: str, path: str, params=None, body=None, contains=None) -> dict[str, Any]:
@@ -490,6 +495,8 @@ RESERVATION_TEMPLATES = [
 
 MATCH_TEMPLATES = [
     core_case("查询直播列表", "GET", "/develop/matches", {"page_num": 1, "page_size": 15}),
+    core_case("按直播名称查询直播", "GET", "/develop/matches",
+              {"page_num": 1, "page_size": 15, "matches_name": "{{matches_name}}"}),
     core_case("按场地查询直播", "GET", "/develop/matches", {"page_num": 1, "page_size": 15, "stores_id": "{{store_id}}"}),
     t("查询直播详情", "GET", "/develop/matches/{{match_id}}", contains="matches_name"),
     t("获取场地直播选项", "GET", "/develop/matches-options", {"stores_id": "{{store_id}}"}),
@@ -501,7 +508,18 @@ MATCH_TEMPLATES = [
     core_case("结束球局", "POST", "/develop/matches-end/{{match_id}}"),
 ]
 
-ORDER_TEMPLATES = [
+def page_order_cases(label, path, number, title):
+    pagination = {"page_num": 1, "page_size": 20}
+    return [
+        core_case(f"查询{label}订单列表", "GET", path, pagination),
+        core_case(f"按订单号查询{label}订单", "GET", path, {**pagination, number: "{{" + number + "}}"}),
+        core_case(f"按名称查询{label}订单", "GET", path, {**pagination, title: "{{" + title + "}}"}),
+    ]
+
+
+VIDEO_ORDER_TEMPLATES = page_order_cases("录像", "/develop/recording-orders", "order_no", "recording_name")
+ORDER_TEMPLATES = page_order_cases("直播", "/develop/recording-order", "order_number", "matches_name") + [
+    # Preserve the original six user-facing cases for existing workflows.
     t("查询订单列表", "GET", "/develop/recording-orders", {"page_num": 1, "page_size": 20}, contains="data"),
     t("按订单号筛选", "GET", "/develop/recording-orders", {"page_num": 1, "page_size": 20, "order_number": "{{order_number}}"}),
     t("按直播名称筛选", "GET", "/develop/recording-orders", {"page_num": 1, "page_size": 20, "matches_name": "{{matches_name}}"}),
@@ -510,7 +528,8 @@ ORDER_TEMPLATES = [
     t("查询待支付订单", "GET", "/develop/recording-orders/unfinished", {"user_id": "{{user_id}}"}),
 ]
 
-GROUPS = {"highlight": (CATEGORIES["highlight"], highlight.templates(core_case)),
+GROUPS = {"video_order": (CATEGORIES["video_order"], VIDEO_ORDER_TEMPLATES),
+          "highlight": (CATEGORIES["highlight"], highlight.templates(core_case)),
           "shop": (CATEGORIES["shop"], SHOP_TEMPLATES),
           "store": (CATEGORIES["store"], STORE_TEMPLATES),
           "device": (CATEGORIES["device"], DEVICE_TEMPLATES),
@@ -518,7 +537,7 @@ GROUPS = {"highlight": (CATEGORIES["highlight"], highlight.templates(core_case))
           "match": (CATEGORIES["match"], MATCH_TEMPLATES), "order": (CATEGORIES["order"], ORDER_TEMPLATES)}
 
 
-def sync_templates(group: str) -> list[dict[str, Any]]:
+def sync_templates(group: str, overwrite: bool = True) -> list[dict[str, Any]]:
     category, templates = GROUPS[group]
     result = []
     with db() as conn:
@@ -527,6 +546,8 @@ def sync_templates(group: str) -> list[dict[str, Any]]:
                                (MODULE, category, item["name"])).fetchone()
             values = (item["method"], item["path"], "{}", json.dumps(item["params"], ensure_ascii=False),
                       item["body"], json.dumps(item["assertions"], ensure_ascii=False))
+            if old and not overwrite:
+                continue
             if old:
                 conn.execute("UPDATE cases SET method=?,path=?,headers=?,params=?,body=?,assertions=? WHERE id=?",
                              values + (old["id"],)); case_id = old["id"]
@@ -538,10 +559,10 @@ def sync_templates(group: str) -> list[dict[str, Any]]:
 
 
 @app.post("/api/templates/{group}")
-def import_templates(group: str) -> list[dict[str, Any]]:
+def import_templates(group: str, overwrite: bool = True) -> list[dict[str, Any]]:
     if group not in GROUPS:
         raise HTTPException(404, "模板分类不存在")
-    return sync_templates(group)
+    return sync_templates(group, overwrite=overwrite)
 
 
 def import_reservation_templates(): return sync_templates("reservation")
@@ -630,7 +651,7 @@ def request_log_headers(headers: dict[str, Any]) -> str:
 
 @app.post("/api/cases/{case_id}/run")
 async def run_case(case_id: int, environment_id: int = 1, allow_write: bool = False,
-                   authorization: str = Header(default="")) -> dict[str, Any]:
+                   authorization: str = Header(default=""), inputs: dict[str, Any] | None = None) -> dict[str, Any]:
     with db() as conn:
         case_row = conn.execute("SELECT * FROM cases WHERE id=?", (case_id,)).fetchone()
         env_row = conn.execute("SELECT * FROM environments WHERE id=?", (environment_id,)).fetchone()
@@ -638,17 +659,27 @@ async def run_case(case_id: int, environment_id: int = 1, allow_write: bool = Fa
     case, env = decode(case_row), decode(env_row)
     if case["method"] not in ("GET", "HEAD", "OPTIONS") and not allow_write:
         raise HTTPException(403, "写入类接口必须显式启用 allow_write")
+    doc = catalog.BY_ENDPOINT.get(catalog.key(case["method"], case["path"])) if case["module"] == catalog.MODULE else None
+    if doc and doc["format"] == "multipart/form-data" and any(f["type"] == "file" and f["required"] for f in doc["body"]):
+        raise HTTPException(422, "该接口需要 multipart 文件表单，请通过文档链接在 Apifox 中调试")
     token = authorization.removeprefix("Bearer ").strip()
     managed_token = not bool(token)
     if managed_token:
         token = (await ensure_token(environment_id))["token"]
     variables = {**env.get("variables", {}), **({"token": token} if token else {})}
+    if case["module"] == catalog.MODULE and inputs is not None:
+        variables = {**inputs, "token": token}
     try:
         if not env["base_url"].startswith(("http://", "https://")): raise ValueError("Base URL 必须以 http:// 或 https:// 开头")
         url = env["base_url"].rstrip("/") + "/" + resolve_text(case["path"].lstrip("/"), variables)
         headers = resolve_value({**env["headers"], **case["headers"]}, variables)
         if token: headers["Authorization"] = f"Bearer {token}"
         params = resolve_value(case["params"], variables)
+        if doc and inputs:
+            for field in doc["query"]:
+                name = field["name"]
+                if not field["required"] and name not in params and inputs.get(name) not in (None, ""):
+                    params[name] = inputs[name]
         body: Any = case["body"]
         if body:
             try:
@@ -661,26 +692,43 @@ async def run_case(case_id: int, environment_id: int = 1, allow_write: bool = Fa
             except json.JSONDecodeError: body = resolve_text(body, variables)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    if doc and doc["format"] == "multipart/form-data":
+        content = {"files": {k: (None, str(v)) for k, v in (body or {}).items()}}
+    elif doc and doc["format"] == "application/x-www-form-urlencoded":
+        content = {"data": body}
+    elif isinstance(body, (dict, list)):
+        content = {"json": body}
+    elif doc and doc["format"] == "application/json":
+        raise HTTPException(422, "请提供 JSON 对象或数组作为请求体")
+    else:
+        content = {"content": body or None}
     started = time.perf_counter(); status, response_body, error = 0, "", None
     try:
         async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
-            response = await client.request(case["method"], url, headers=headers, params=params,
-                json=body if isinstance(body, (dict, list)) else None,
-                content=body if isinstance(body, str) and body else None)
+            response = await client.request(case["method"], url, headers=headers, params=params, **content)
             if response.status_code == 401 and managed_token:
                 token = (await ensure_token(environment_id, force=True))["token"]
                 headers["Authorization"] = f"Bearer {token}"
-                response = await client.request(case["method"], url, headers=headers, params=params,
-                    json=body if isinstance(body, (dict, list)) else None,
-                    content=body if isinstance(body, str) and body else None)
-            status, response_body = response.status_code, response.text[:100000]
+                response = await client.request(case["method"], url, headers=headers, params=params, **content)
+            status = response.status_code
+            response_body = response.text if case["module"] == catalog.MODULE else response.text[:100000]
     except Exception as exc: error = str(exc)
     duration = round((time.perf_counter() - started) * 1000)
     checks = [{**item, "passed": assertion_passed(item, status, response_body)} for item in case["assertions"]]
-    passed = not error and 200 <= status < 300 and all(item["passed"] for item in checks)
-    result_status = "passed" if passed else "failed"
+    details = None
     safe_body = redact(response_body, [token, str(variables.get("voucher_code", ""))])
     secrets = [token, str(variables.get("voucher_code", ""))]
+    if case["module"] == catalog.MODULE:
+        secrets.extend(str(v) for k, v in variables.items() if catalog.PRIVATE.search(k) and v)
+        details = catalog.execution_details(url, headers, params, body, response_body, status, secrets, checks)
+        # Imported requests can include private account and callback fields.
+        headers, params, body = {}, {}, ""
+        url = case["path"]
+        safe_body = "文档用例仅保留状态和断言结果"
+        if error:
+            error = "请求失败，请检查接口地址和网络"
+    passed = not error and 200 <= status < 300 and all(item["passed"] for item in checks)
+    result_status = "passed" if passed else "failed"
     with db() as conn:
         cur = conn.execute(
             """INSERT INTO runs(environment_id,case_id,status,duration_ms,response_status,response_body,error,request_url,
@@ -691,7 +739,7 @@ async def run_case(case_id: int, environment_id: int = 1, allow_write: bool = Fa
         )
     return {"id": cur.lastrowid, "status": result_status, "duration_ms": duration,
             "response_status": status, "response_body": safe_body, "error": error,
-            "assertion_results": checks, "url": url.split("?", 1)[0]}
+            "assertion_results": checks, "url": url.split("?", 1)[0], **(details or {})}
 
 
 @app.get("/api/runs")

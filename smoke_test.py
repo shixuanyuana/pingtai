@@ -15,8 +15,9 @@ from app.main import (
 def main() -> None:
     init_db()
     assert len(import_reservation_templates()) == 8
-    assert len(import_match_templates()) == 7
-    assert len(import_order_templates()) == 6
+    assert len(import_match_templates()) == 8
+    assert len(import_order_templates()) == 9
+    assert len(sync_templates("video_order")) == 3
     for group, resource, key, edit_method in [
         ("shop", "shops", "shop_id", "PUT"),
         ("store", "stores", "store_id", "PUT"),
@@ -53,7 +54,7 @@ def main() -> None:
         "recording_name", "store_id", "start_time", "end_time", "voucher_code"
     }
     assert len(sync_templates("highlight")) == 3
-    print("smoke-test-ok: 7 categories, 2 scenario definitions, web page available")
+    print("smoke-test-ok: 8 categories, 2 scenario definitions, web page available")
 
 
 if __name__ == "__main__":

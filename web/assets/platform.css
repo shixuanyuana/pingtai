@@ -605,7 +605,7 @@ button:hover:not(:disabled) {
 }
 .filters {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 145px auto;
+  grid-template-columns: minmax(0, 1fr) 125px 145px auto;
   gap: 10px;
   margin: 0 0 16px;
 }
@@ -777,3 +777,8 @@ button:hover:not(:disabled) {
 .required-mark { color: #ffb389; font-weight: 600; }
 #highlightForm .parameter-help { margin-bottom: 14px; line-height: 1.7; }
 #parameterFields label { overflow-wrap: anywhere; }
+
+#apiNavigation { max-height: 66vh; overflow-y:auto; scrollbar-color:#355173 transparent; }
+.case-doc { margin: 6px 0; font-size:13px; line-height:1.7; overflow-wrap:anywhere; }
+.case-doc summary, .case-doc a { color:var(--accent); }
+.case-doc[open] { padding:10px; background:#0b1526; border-radius:8px; }

@@ -55,7 +55,7 @@
           <button class="nav" id="deviceDeleteNav" onclick="showDeviceDelete()">删除本次设备场景</button>
         </div>
         <div id="apiNavigation" class="api-nav">
-          <div class="module">接口目录</div>
+          <div class="module">接口目录</div><button class="nav category-nav" data-group="all" data-category="全部用例">全部用例 <span class="count" id="count-all"></span></button>
           <button class="nav category-nav active" data-group="reservation" data-category="直播预约">
             直播预约 <span id="count-reservation" class="count">0</span>
           </button>
@@ -64,6 +64,9 @@
           </button>
           <button class="nav category-nav" data-group="order" data-category="直播订单">
             直播订单 <span id="count-order" class="count">0</span>
+          </button>
+          <button class="nav category-nav" data-group="video_order" data-category="录像订单">
+            录像订单 <span id="count-video_order" class="count">0</span>
           </button>
           <button class="nav category-nav" data-group="shop" data-category="球馆管理">
             球馆管理 <span id="count-shop" class="count">0</span>
@@ -92,8 +95,8 @@
         <div id="apiTopline" class="topline api-only">
           <div class="breadcrumb">接口测试 / <strong id="currentCategory">直播预约</strong></div>
           <div class="actions">
-            <button class="secondary" onclick="syncCurrent()">同步当前目录接口</button
-            ><button onclick="runSuite()">运行目录查询套件</button>
+            <button class="secondary" onclick="syncCurrent()">补齐核心模板</button
+            ><button onclick="runSuite()">运行核心查询套件</button>
           </div>
         </div>
         <div class="grid">
@@ -106,7 +109,7 @@
             <div class="row">
               <label>环境名称<input id="envName" /></label
               ><label
-                >类型<select id="envKind">
+                >切换执行环境<select id="envKind">
                   <option value="test">测试</option>
                   <option value="prod">正式</option>
                 </select></label
@@ -146,6 +149,7 @@
                 <option>直播预约</option>
                 <option>直播列表</option>
                 <option>直播订单</option>
+                <option>录像订单</option>
                 <option>球馆管理</option>
                 <option>场地管理</option>
                 <option>相机管理</option>
@@ -275,9 +279,10 @@
               <input
                 type="search"
                 id="caseSearch"
-                placeholder="搜索名称、路径或方法"
+                placeholder="搜索名称、路径、分组或参数"
                 aria-label="搜索当前目录"
               />
+              <select id="caseOrigin" aria-label="用例来源"><option value="">全部来源</option><option value="core">核心用例</option><option value="doc">补充用例</option></select>
               <select id="caseFilter" aria-label="最近执行结果">
                 <option value="">全部结果</option>
                 <option value="passed">最近通过</option>
@@ -292,8 +297,8 @@
             <h2>接口测试报告 · pytest / Allure</h2>
             <label
               >运行范围<select id="reportScope">
-                <option value="all">全部目录的用例</option>
-                <option value="current">当前目录的用例</option>
+                <option value="all">全部目录的核心用例</option>
+                <option value="current">当前目录的核心用例</option>
               </select></label
             >
             <label class="write-check"
@@ -355,7 +360,7 @@
         </details>
         <div class="result-block">
           <div class="section-title">
-            <h3>原始响应</h3>
+            <h3>响应内容（敏感字段已遮盖）</h3>
             <button class="secondary" onclick="copyResponse()">复制响应</button>
           </div>
           <pre id="resultBody" class="response"></pre>
@@ -464,6 +469,7 @@
     </section>
     <script src="/assets/cases.js"></script>
     <script src="/assets/smoke-reports.js"></script>
+    <script src="/assets/catalog.js"></script>
     <script src="/assets/platform.js"></script>
   </body>
 </html>

@@ -12,6 +12,7 @@ function renderRuns(runs) {
 }
 
 function resetFilters() {
+  $("caseOrigin").value = "";
   document.getElementById("caseSearch").value = "";
   document.getElementById("caseFilter").value = "";
   renderCases();
@@ -20,7 +21,13 @@ function pinned(c) {
   return c.name === "直播预约-创建预约" && c.method === "POST" && c.path === "/develop/reservation-orders";
 }
 function renderCases() {
-  const cases = allCases.filter((c) => c.module === "直播管理" && c.category === currentCategory);
+  const cases = allCases.filter((c) => currentGroup === "all" || c.display_category === currentCategory);
+  const builtIn = currentGroup !== "all" && !currentGroup.startsWith("extra");
+  $("apiTopline").querySelector(".actions").style.display = builtIn ? "" : "none";
+  const current = $("reportScope").querySelector('[value="current"]');
+  current.disabled = currentGroup === "all" || !cases.some(c=>c.module==="直播管理");
+  if (current.disabled && $("reportScope").value === "current") $("reportScope").selectedIndex = -1;
+  const origin = $("caseOrigin").value;
   const latest = new Map();
   for (const run of allRuns) if (!latest.has(run.case_id)) latest.set(run.case_id, run);
   const search = $("caseSearch").value.trim().toLowerCase(),
@@ -30,13 +37,16 @@ function renderCases() {
       const status = latest.get(c.id)?.status || "none";
       return (
         (!filter || filter === status) &&
-        [c.name, c.method, c.path].some((value) => value.toLowerCase().includes(search))
+        (!origin || origin === (c.module === docModule ? "doc" : "core")) &&
+        [c.name, c.method, c.path,c.category,c.display_category,c.doc?.name||"",
+          ...Object.keys(c.params), ...c.pages.map(([page])=>page),
+          ...[...(c.doc?.query||[]),...(c.doc?.body||[])].map(f=>f.name)].some((value) => value.toLowerCase().includes(search))
       );
     })
     .sort((a, b) => Number(pinned(b)) - Number(pinned(a)));
   $("currentCategory").textContent = currentCategory;
-  $("caseHeading").textContent = currentCategory + "接口";
-  $("caseTotal").textContent = visible.length + " / " + cases.length + " 个接口";
+  $("caseHeading").textContent = currentGroup === "all" ? currentCategory : currentCategory + "接口";
+  $("caseTotal").textContent = visible.length + " / " + cases.length + " 条用例";
   if (!visible.length) {
     $("cases").innerHTML =
       '<div class="empty">' +
@@ -50,11 +60,12 @@ function renderCases() {
 }
 function caseRow(c, run) {
   const passed = run?.status === "passed";
+  const legacy = c.category === "直播订单" && c.path.startsWith("/develop/recording-orders");
   return `<tr data-id="${c.id}">
- <td><strong>${esc(c.name)}</strong><div class="endpoint"><span class="tag ${c.method === "GET" ? "" : "post"}">${esc(c.method)}</span> <code>${esc(c.path)}</code></div></td>
- <td>${c.assertions.length} 条</td>
+ <td><small>${esc(c.display_category)} · ${c.module===docModule?"补充":"核心"}</small><strong>${esc(c.name)}</strong> ${legacy ? '<small>旧用例 · 测试站此路径用于录像订单</small>' : ""}<div class="endpoint"><span class="tag ${c.method === "GET" ? "" : "post"}">${esc(c.method)}</span> <code>${esc(c.path)}</code></div>${c.doc || c.pages.length ? '<details class="case-doc"><summary>'+(c.pages.length?"实测记录与参数":"接口文档")+'</summary><div></div></details>' : ""}</td>
+ <td>${c.module===docModule?"默认校验":" "}${c.assertions.length || c.module!==docModule ? c.assertions.length+" 条":""}</td>
  <td>${run ? `<button data-action="result" class="outcome ${passed ? "ok" : "bad"}" aria-label="查看结果，${passed ? "通过" : "失败"}">${passed ? "✓ 通过" : "× 失败"} ↗</button><small>${run.duration_ms} ms</small>` : '<span class="muted">暂无记录</span>'}</td>
- <td><div class="case-actions"><button class="secondary" data-action="edit">编辑</button><button class="secondary" data-action="params">填写参数</button><button data-action="execute" ${pendingCases.has(c.id) ? "disabled" : ""}>${pendingCases.has(c.id) ? "执行中…" : "执行"}</button></div></td></tr>`;
+ <td><div class="case-actions"><button class="secondary" data-action="edit">编辑</button>${c.module===docModule ? "" : '<button class="secondary" data-action="params">填写参数</button>'}<button data-action="execute" ${pendingCases.has(c.id) ? "disabled" : ""}>${pendingCases.has(c.id) ? "执行中…" : c.module===docModule ? "填写参数并执行" : "执行"}</button></div></td></tr>`;
 }
 document.getElementById("cases").addEventListener("click", (event) => {
   const button = event.target.closest("[data-action]");
@@ -67,7 +78,7 @@ document.getElementById("cases").addEventListener("click", (event) => {
     case "params":
       return openParameters(c.id);
     case "execute":
-      return runCase(c.id, c.method, c.name);
+      return c.module === docModule ? openParameters(c.id) : runCase(c.id, c.method, c.name);
     case "result":
       return openResult(allRuns.find((r) => r.case_id === c.id).id);
   }
@@ -75,3 +86,14 @@ document.getElementById("cases").addEventListener("click", (event) => {
 document.getElementById("caseSearch").oninput = renderCases;
 document.getElementById("caseFilter").onchange = renderCases;
 document.getElementById("resetFilters").onclick = resetFilters;
+
+document.getElementById("caseOrigin").onchange = renderCases;
+
+document.getElementById("cases").addEventListener("toggle", event => {
+  const panel = event.target;
+  if (!panel.open || !panel.matches(".case-doc")) return;
+  const target = panel.querySelector("div");
+  if (target.childNodes.length) return;
+  const item = allCases.find(c => c.id === Number(panel.closest("tr").dataset.id));
+  if (item) target.innerHTML = caseDocumentation(item);
+}, true);
