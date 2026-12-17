@@ -7,6 +7,19 @@ import httpx
 from app import main
 
 
+def test_metrics_include_last_result_beyond_history_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "metrics.db")
+    main.init_db()
+    with main.db() as conn:
+        first, second = [r[0] for r in conn.execute("SELECT id FROM cases LIMIT 2")]
+        conn.executemany("INSERT INTO runs(environment_id,case_id,status,duration_ms) VALUES(?,?,?,1)",
+                         [(1, first, "failed"), (2, first, "passed")] + [(1, second, "passed")] * 101)
+    assert len(main.list_runs(1)) == 100
+    rows = main.list_runs(1, include_latest=True)
+    assert len(rows) == 101
+    assert rows[-1]["case_id"] == first and rows[-1]["status"] == "failed"
+
+
 def test_environment_history_preserves_legacy_rows(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "history.db")
     main.init_db()

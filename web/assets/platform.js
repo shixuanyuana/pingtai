@@ -436,6 +436,12 @@ function setWorkspace(workspace) {
       ? "按接口维护请求、参数与断言，独立执行并查看接口测试报告。"
       : "选择业务流程，自动传递上下游参数，按步骤检查整条流程的执行结果。";
 }
+function showHistory() {
+  setWorkspace("api");
+  activatePage("historyCard", null);
+  $("workspaceTitle").textContent = "运行记录";
+  $("workspaceDescription").textContent = "按时间倒序查看当前环境的接口执行结果。";
+}
 function openApiWorkspace() {
   setWorkspace("api");
   activatePage(null, null);
@@ -466,6 +472,10 @@ function activatePage(cardId, navId) {
     .querySelectorAll(".account-only,.create-only,.scenario-only,.smoke-home")
     .forEach((el) => el.classList.toggle("active", el.id === cardId));
   document.querySelectorAll(".api-only").forEach((el) => el.classList.toggle("hidden", cardId !== null));
+  for (const [id,active] of [["historyTab",cardId==="historyCard"],["apiWorkspaceTab",currentWorkspace==="api" && !["historyCard","accountCard"].includes(cardId)],["smokeWorkspaceTab",currentWorkspace==="smoke" && cardId!=="accountCard"]]) {
+    $(id).classList.toggle("active",active);
+    $(id).setAttribute("aria-pressed",String(active));
+  }
   $("smokeBack").classList.toggle("workspace-hidden", !scenario);
   document.querySelectorAll(".nav").forEach((el) => el.classList.toggle("active", el.id === navId));
   document.querySelectorAll(".modal.open").forEach((el) => el.classList.remove("open"));
@@ -894,6 +904,7 @@ async function environmentChanged() {
   if (!env) return;
   $("envName").value = env.name;
   if ($("smokeReports").classList.contains("active")) loadSmokeHistory();
+  $("currentUrl").textContent = env.base_url;
   $("baseUrl").value = env.base_url;
   $("envKind").value = env.kind;
   $("envHeaders").value = JSON.stringify(env.headers || {}, null, 2);
@@ -916,12 +927,12 @@ async function environmentChanged() {
   allRuns = [];
   renderCases();
   renderRuns([]);
-  const history = api("/api/runs?environment_id=" + env.id)
+  const history = api("/api/runs?environment_id=" + env.id + "&include_latest=true")
     .then((rows) => {
       if (version !== environmentVersion) return;
       allRuns = rows;
       renderCases();
-      renderRuns(rows);
+      renderRuns(rows.slice(0,100));
     })
     .catch((error) => {
       if (version === environmentVersion) $("runs").textContent = "记录加载失败：" + error.message;

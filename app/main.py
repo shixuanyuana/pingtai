@@ -764,14 +764,22 @@ async def run_case(case_id: int, environment_id: int = 1, allow_write: bool = Fa
 
 
 @app.get("/api/runs")
-def list_runs(environment_id: int | None = None) -> list[dict[str, Any]]:
+def list_runs(environment_id: int | None = None, include_latest: bool = False) -> list[dict[str, Any]]:
     where = "WHERE runs.environment_id = ?" if environment_id is not None else ""
     params = (environment_id,) if environment_id is not None else ()
+    limit = "LIMIT 100"
+    if include_latest and environment_id is not None:
+        where = """WHERE runs.id IN (
+            SELECT id FROM (SELECT id FROM runs WHERE environment_id=? ORDER BY id DESC LIMIT 100)
+            UNION SELECT MAX(id) FROM runs WHERE environment_id=? GROUP BY case_id
+        )"""
+        params = (environment_id, environment_id)
+        limit = ""
     with db() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT runs.*,cases.name AS case_name,cases.category,cases.method AS case_method,"
             "cases.path AS case_path,cases.assertions FROM runs "
-            f"JOIN cases ON cases.id=runs.case_id {where} ORDER BY runs.id DESC LIMIT 100",
+            f"JOIN cases ON cases.id=runs.case_id {where} ORDER BY runs.id DESC {limit}",
             params,
         )]
 

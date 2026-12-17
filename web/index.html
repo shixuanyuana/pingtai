@@ -8,18 +8,7 @@
   </head>
   <body>
     <header>
-      <div class="brand">
-        <div class="logo">QA</div>
-        <div>
-          <h1>接口自动化平台</h1>
-          <div class="muted">赛事云导播 · 接口测试与场景冒烟测试</div>
-        </div>
-      </div>
-      <div class="environment-select">
-        <label>当前执行环境<select id="environmentId" onchange="environmentChanged()"></select></label
-        ><span id="envCount" class="tag">加载中</span>
-      </div>
-    </header>
+      <div class="brand"><span class="logo" aria-hidden="true">▶</span><h1>赛事云导播</h1><span class="muted">接口自动化</span></div>
     <nav class="workspace-tabs" aria-label="测试工作区">
       <button
         id="apiWorkspaceTab"
@@ -31,13 +20,16 @@
       ><button id="smokeWorkspaceTab" class="workspace-tab" aria-pressed="false" onclick="showSmokeHome()">
         场景冒烟测试
       </button>
+      <button id="historyTab" class="workspace-tab" onclick="showHistory()">运行记录</button>
     </nav>
+      <div class="environment-select">
+        <select id="environmentId" aria-label="当前执行环境" onchange="environmentChanged()"></select>
+        <span id="envCount" hidden></span>
+        <button id="accountNav" class="nav" onclick="showAccountPage()">账号与登录</button>
+      </div>
+    </header>
     <div class="shell">
       <aside>
-        <div class="module">账号设置</div>
-        <button id="accountNav" class="nav" onclick="showAccountPage()">账号与登录</button>
-        <div class="module api-nav">接口用例维护</div>
-        <button id="createNav" class="nav api-nav" onclick="showCreatePage()">新增接口用例</button>
         <div id="smokeNavigation" class="smoke-nav workspace-hidden">
           <div class="module">场景冒烟测试</div>
           <button id="smokeHomeNav" class="nav" onclick="showSmokeHome()">全部业务场景</button>
@@ -55,7 +47,7 @@
           <button class="nav" id="deviceDeleteNav" onclick="showDeviceDelete()">删除本次设备场景</button>
         </div>
         <div id="apiNavigation" class="api-nav">
-          <div class="module">接口目录</div><button class="nav category-nav" data-group="all" data-category="全部用例">全部用例 <span class="count" id="count-all"></span></button>
+          <div class="module">业务目录</div><button class="nav category-nav" data-group="all" data-category="全部用例">全部用例 <span class="count" id="count-all"></span></button>
           <button class="nav category-nav active" data-group="reservation" data-category="直播预约">
             直播预约 <span id="count-reservation" class="count">0</span>
           </button>
@@ -93,11 +85,18 @@
           </button>
         </div>
         <div id="apiTopline" class="topline api-only">
-          <div class="breadcrumb">接口测试 / <strong id="currentCategory">直播预约</strong></div>
+          <div class="breadcrumb"><h2 id="currentCategory">直播预约</h2><code id="currentUrl"></code></div>
+          <button id="createNav" class="nav api-nav" onclick="showCreatePage()">＋ 新增用例</button>
           <div class="actions">
             <button class="secondary" onclick="syncCurrent()">补齐核心模板</button
-            ><button onclick="runSuite()">运行核心查询套件</button>
+            ><button onclick="runSuite()">▷ 运行核心查询套件</button>
           </div>
+        </div>
+        <div class="metrics api-only">
+          <article>接口用例<b id="metricTotal">—</b></article>
+          <article>通过<b id="metricPassed" class="ok">—</b></article>
+          <article>失败<b id="metricFailed" class="bad">—</b></article>
+          <article>未执行<b id="metricNone">—</b></article>
         </div>
         <div class="grid">
           <section id="accountCard" class="card account-only">
@@ -122,7 +121,7 @@
               ><label>环境变量 JSON<textarea id="envVariables">{}</textarea></label>
             </details>
             <button class="secondary" onclick="saveEnv()">保存环境</button>
-            <hr style="border: 0; border-top: 1px solid #293b55; margin: 18px 0" />
+            <hr style="border: 0; border-top: 1px solid #dee5ef; margin: 18px 0" />
             <div class="row">
               <label>账号<input id="loginUsername" autocomplete="username" /></label
               ><label
@@ -271,17 +270,15 @@
             </div>
           </section>
           <section class="card wide api-only">
-            <div class="section-title">
-              <h2 id="caseHeading">直播预约接口</h2>
-              <span aria-live="polite" id="caseTotal" class="tag">0 个接口</span>
-            </div>
             <div class="filters">
+              <h2 id="caseHeading" hidden></h2>
               <input
                 type="search"
                 id="caseSearch"
                 placeholder="搜索名称、路径、分组或参数"
                 aria-label="搜索当前目录"
               />
+              <select id="caseMethod" aria-label="请求方法"><option value="">全部方法</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>
               <select id="caseOrigin" aria-label="用例来源"><option value="">全部来源</option><option value="core">核心用例</option><option value="doc">补充用例</option></select>
               <select id="caseFilter" aria-label="最近执行结果">
                 <option value="">全部结果</option>
@@ -289,7 +286,7 @@
                 <option value="failed">最近失败</option>
                 <option value="none">暂无记录</option>
               </select>
-              <button class="secondary" id="resetFilters">重置</button>
+              <button class="secondary" id="resetFilters">重置</button><span id="caseTotal" class="muted" aria-live="polite"></span>
             </div>
             <div id="cases"></div>
           </section>
@@ -311,7 +308,7 @@
             <div id="reportMessage" role="status"></div>
             <div id="reportList"></div>
           </section>
-          <section class="card wide api-only">
+          <section id="historyCard" class="card wide create-only">
             <h2>单接口运行记录 · 当前环境最近 100 条</h2>
             <div id="runs"></div>
           </section>

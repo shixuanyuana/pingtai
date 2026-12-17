@@ -13,6 +13,7 @@ function renderRuns(runs) {
 
 function resetFilters() {
   $("caseOrigin").value = "";
+  $("caseMethod").value = "";
   document.getElementById("caseSearch").value = "";
   document.getElementById("caseFilter").value = "";
   renderCases();
@@ -31,13 +32,19 @@ function renderCases() {
   const origin = $("caseOrigin").value;
   const latest = new Map();
   for (const run of allRuns) if (!latest.has(run.case_id)) latest.set(run.case_id, run);
+  const method = $("caseMethod").value;
+  const statuses = cases.map(c => latest.get(c.id)?.status);
+  $("metricTotal").textContent = cases.length;
+  $("metricPassed").textContent = statuses.filter(s => s === "passed").length;
+  $("metricFailed").textContent = statuses.filter(s => s && s !== "passed").length;
+  $("metricNone").textContent = statuses.filter(s => !s).length;
   const search = $("caseSearch").value.trim().toLowerCase(),
     filter = $("caseFilter").value;
   const visible = cases
     .filter((c) => {
       const status = latest.get(c.id)?.status || "none";
       return (
-        (!filter || filter === status) &&
+        (!method || method === c.method) && (!filter || filter === status) &&
         (!origin || origin === (c.module === docModule ? "doc" : "core")) &&
         [c.name, c.method, c.path,c.category,c.display_category,c.doc?.name||"",
           ...Object.keys(c.params), ...c.pages.map(([page])=>page),
@@ -64,9 +71,9 @@ function caseRow(c, run) {
   const passed = run?.status === "passed";
   const legacy = c.category === "直播订单" && c.path.startsWith("/develop/recording-orders");
   return `<tr data-id="${c.id}">
- <td><small>${esc(c.display_category)} · ${c.module===docModule?"补充":"核心"}</small><strong>${esc(c.name)}</strong> ${legacy ? '<small>旧用例 · 测试站此路径用于录像订单</small>' : ""}<div class="endpoint"><span class="tag ${c.method === "GET" ? "" : "post"}">${esc(c.method)}</span> <code>${esc(c.path)}</code></div>${c.doc || c.pages.length ? '<details class="case-doc"><summary>'+(c.pages.length?"实测记录与参数":"接口文档")+'</summary><div></div></details>' : ""}</td>
- <td>${c.module===docModule?"默认校验":" "}${c.assertions.length || c.module!==docModule ? c.assertions.length+" 条":""}</td>
- <td>${run ? `<button data-action="result" class="outcome ${passed ? "ok" : "bad"}" aria-label="查看结果，${passed ? "通过" : "失败"}">${passed ? "✓ 通过" : "× 失败"} ↗</button><small>${run.duration_ms} ms</small>` : '<span class="muted">暂无记录</span>'}</td>
+ <td><div class="case-name"><span class="verb" data-method="${esc(c.method)}">${esc(c.method)}</span><div><strong>${esc(c.name)}</strong> ${legacy ? '<small>旧用例 · 测试站此路径用于录像订单</small>' : ""}<div class="endpoint"><code>${esc(c.path)}</code></div>${c.doc || c.pages.length ? '<details class="case-doc"><summary>'+(c.pages.length?"实测记录与参数":"接口文档")+'</summary><div></div></details>' : ""}</div></div></td>
+ <td><small>${esc(c.display_category)} · ${c.module===docModule?"补充":"核心"}</small>${c.module===docModule?"默认校验":"断言 "}${c.assertions.length || c.module!==docModule ? c.assertions.length+" 条":""}</td>
+ <td>${run ? `<button data-action="result" class="outcome ${passed ? "ok" : "bad"}" aria-label="查看结果，${passed ? "通过" : "失败"}">${passed ? "✓ 通过" : "× 失败"} ↗</button><small>${run.duration_ms} ms</small>` : '<span class="muted">未执行</span>'}</td>
  <td><div class="case-actions"><button class="secondary" data-action="edit">编辑</button>${c.module===docModule ? "" : '<button class="secondary" data-action="params">填写参数</button>'}<button data-action="execute" ${pendingCases.has(c.id) ? "disabled" : ""}>${pendingCases.has(c.id) ? "执行中…" : c.module===docModule ? "填写参数并执行" : "执行"}</button></div></td></tr>`;
 }
 document.getElementById("cases").addEventListener("click", (event) => {
@@ -99,3 +106,5 @@ document.getElementById("cases").addEventListener("toggle", event => {
   const item = allCases.find(c => c.id === Number(panel.closest("tr").dataset.id));
   if (item) target.innerHTML = caseDocumentation(item);
 }, true);
+
+document.getElementById("caseMethod").onchange = renderCases;
