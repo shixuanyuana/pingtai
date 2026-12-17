@@ -1081,6 +1081,10 @@ function openParameters(caseId) {
   const values = parameterDefaults(c, env.variables || {});
   $("parameterTitle").textContent = c.name + " · " + c.method + " " + c.path;
   $("parameterFields").innerHTML = keys.map((key) => {
+    if (c.path === "/develop/matches/check-server" && key === "server_sn")
+      return '<label>服务器编号 · 预约返回的 data.server_sn（非授权码）<input required data-variable="server_sn" value="'+esc(values.server_sn ?? "")+'"></label>';
+    if (c.path === "/develop/matches" && key === "auth_code")
+      return '<label>预约授权码 · data.auth_code（提交到 server_sn）<input required data-variable="auth_code" autocomplete="off"></label>';
     const highlight = c.category === "录像集锦";
     const optional = highlight && key === "highlight_id" && c.path.endsWith("/tags/add-to-highlight");
     const label = highlight && Object.hasOwn(highlightLabels, key) ? highlightLabels[key] + " · " + key : key;

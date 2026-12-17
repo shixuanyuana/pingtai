@@ -12,6 +12,8 @@ async function loadDirectory(cases) {
     counts.set(c.display_category,(counts.get(c.display_category)||0)+1);
     c.doc = byEndpoint.get(endpoint(c));
     c.pages = c.method === "GET" ? Object.entries(pageSnapshot?.links || {}).filter(([,links])=>links[c.path]) : [];
+    c.matchShared = c.display_category !== "直播列表" && c.pages.some(([page])=>page==="直播列表");
+    if (c.matchShared) counts.set("直播列表",(counts.get("直播列表")||0)+1);
   }
   document.querySelectorAll("[data-extra]").forEach(el=>el.remove());
   for (const [key,name] of Object.entries(groupCategory)) {

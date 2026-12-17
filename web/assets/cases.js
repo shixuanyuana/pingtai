@@ -21,7 +21,8 @@ function pinned(c) {
   return c.name === "直播预约-创建预约" && c.method === "POST" && c.path === "/develop/reservation-orders";
 }
 function renderCases() {
-  const cases = allCases.filter((c) => currentGroup === "all" || c.display_category === currentCategory);
+  const cases = allCases.filter((c) => currentGroup === "all" || c.display_category === currentCategory ||
+    (currentGroup === "match" && c.matchShared));
   const builtIn = currentGroup !== "all" && !currentGroup.startsWith("extra");
   $("apiTopline").querySelector(".actions").style.display = builtIn ? "" : "none";
   const current = $("reportScope").querySelector('[value="current"]');
@@ -46,6 +47,7 @@ function renderCases() {
     .sort((a, b) => Number(pinned(b)) - Number(pinned(a)));
   $("currentCategory").textContent = currentCategory;
   $("caseHeading").textContent = currentGroup === "all" ? currentCategory : currentCategory + "接口";
+  if (currentGroup === "match") $("caseHeading").textContent += "（含共享查询，批量仅运行本目录核心用例）";
   $("caseTotal").textContent = visible.length + " / " + cases.length + " 条用例";
   if (!visible.length) {
     $("cases").innerHTML =

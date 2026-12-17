@@ -6,6 +6,24 @@ from fastapi.testclient import TestClient
 from app import main, catalog
 
 
+def test_live_match_contract(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "live.db")
+    main.init_db()
+    with main.db() as conn:
+        conn.execute("""UPDATE cases SET assertions='[{"type":"status","expected":200}]'
+                        WHERE name='校验服务器资源'""")
+        conn.execute("UPDATE cases SET assertions='[]' WHERE name='查询直播详情'")
+    main.init_db()
+    cases = {c["name"]: c for c in main.list_cases(category="直播列表")}
+    check = cases["校验服务器资源"]
+    assert not all(main.assertion_passed(a, 200, '{"code":404}') for a in check["assertions"])
+    assert cases["查询直播详情"]["assertions"] == []
+    assert "{{server_sn}}" in check["body"]
+    assert "{{auth_code}}" in cases["按预约授权码创建非公开云直播"]["body"]
+    assert cases["添加直播-可用设备"]["params"] == {"status": 1}
+    assert cases["按名称和场地查询直播"]["params"]["stores_id"] == "{{store_id}}"
+
+
 def test_import_is_additive(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "catalog.db")
     main.init_db()

@@ -15,7 +15,7 @@ from app.main import (
 def main() -> None:
     init_db()
     assert len(import_reservation_templates()) == 8
-    assert len(import_match_templates()) == 8
+    assert len(import_match_templates()) == 13
     assert len(import_order_templates()) == 9
     assert len(sync_templates("video_order")) == 3
     for group, resource, key, edit_method in [

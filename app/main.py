@@ -444,8 +444,8 @@ def t(name: str, method: str, path: str, params=None, body=None, contains=None) 
             "body": json.dumps(body, ensure_ascii=False) if body else "", "assertions": assertions}
 
 
-def core_case(name, method, path, params=None, body=None):
-    case = t(name, method, path, params=params, body=body)
+def core_case(name, method, path, params=None, body=None, contains=None):
+    case = t(name, method, path, params=params, body=body, contains=contains)
     case["assertions"].append({"type": "json_code", "expected": 200})
     return case
 
@@ -478,7 +478,7 @@ RESERVATION_TEMPLATES = [
         "start_time": "{{start_time}}", "end_time": "{{end_time}}", "auto_device_config": 1,
         "auto_server_config": 1, "is_resolution": 0, "is_multiple": 0, "is_data_analysis": 0,
         "is_director": 1, "payment_type": "voucher", "voucher_code": "{{voucher_code}}", "obs_record_enable": 0}),
-    t("直接创建预约（无需支付）", "POST", "/develop/reservations", body={
+    core_case("直接创建预约（无需支付）", "POST", "/develop/reservations", body={
         "store_id": "{{store_id}}", "start_time": "{{start_time}}", "end_time": "{{end_time}}",
         "is_clound": 1, "is_overseas": 0, "auto_device_config": 1, "auto_server_config": 1,
         "is_resolution": 0, "is_multiple": 0, "is_data_analysis": 0, "auto_clip_enable": 0,
@@ -489,23 +489,37 @@ RESERVATION_TEMPLATES = [
         "auto_device_config": 1, "auto_server_config": 1, "is_resolution": 0, "is_multiple": 0}),
     core_case("查询预约列表", "GET", "/develop/reservations", {"page_num": 1, "page_size": 15}),
     core_case("删除预约", "DELETE", "/develop/reservations", body={"ids": ["{{reservation_id}}"]}),
-    t("查询预约详情", "GET", "/develop/reservations/{{reservation_id}}"),
+    core_case("查询预约详情", "GET", "/develop/reservations/{{reservation_id}}"),
     t("按授权码查询预约", "GET", "/develop/reservations/info", {"auth_code": "{{auth_code}}"}),
 ]
 
 MATCH_TEMPLATES = [
+    core_case("直播筛选-服务器选项", "GET", "/develop/servers-options", {"stream_type": "h1_server"}),
+    core_case("添加直播-可用云服务器", "GET", "/develop/servers-options",
+              {"stream_type": "h1_cloud_server", "status": 1}),
+    core_case("添加直播-可用设备", "GET", "/develop/devices-options", {"status": 1}),
+    core_case("按名称和场地查询直播", "GET", "/develop/matches",
+              {"page_num": 1, "page_size": 15, "matches_name": "{{matches_name}}", "stores_id": "{{store_id}}"}),
     core_case("查询直播列表", "GET", "/develop/matches", {"page_num": 1, "page_size": 15}),
     core_case("按直播名称查询直播", "GET", "/develop/matches",
               {"page_num": 1, "page_size": 15, "matches_name": "{{matches_name}}"}),
     core_case("按场地查询直播", "GET", "/develop/matches", {"page_num": 1, "page_size": 15, "stores_id": "{{store_id}}"}),
-    t("查询直播详情", "GET", "/develop/matches/{{match_id}}", contains="matches_name"),
-    t("获取场地直播选项", "GET", "/develop/matches-options", {"stores_id": "{{store_id}}"}),
-    t("校验服务器资源", "POST", "/develop/matches/check-server", body={
+    core_case("查询直播详情", "GET", "/develop/matches/{{match_id}}", contains="matches_name"),
+    core_case("获取场地直播选项", "GET", "/develop/matches-options", {"stores_id": "{{store_id}}"}),
+    core_case("校验服务器资源", "POST", "/develop/matches/check-server", body={
         "device_id": "{{device_id}}", "server_sn": "{{server_sn}}", "start_time": "{{start_time}}", "end_time": "{{end_time}}"}),
     core_case("创建直播", "POST", "/develop/matches", body={
         "matches_name": "{{matches_name}}", "server_sn": "{{server_sn}}",
         "stream_type": "h1_cloud_server", "streaming_protocol": "rtmp", "stream_tem": "aliyun"}),
     core_case("结束球局", "POST", "/develop/matches-end/{{match_id}}"),
+    core_case("按预约授权码创建非公开云直播", "POST", "/develop/matches", body={
+        "matches_name": "{{matches_name}}", "matches_type": "1", "server_sn": "{{auth_code}}",
+        "device_id": "{{device_id}}", "start_time": "{{start_time}}", "end_time": "{{end_time}}",
+        "stream_type": "h1_cloud_server", "streaming_protocol": "rtmp", "stream_tem": "aliyun",
+        "is_director": 1, "is_data_analysis": 1, "is_public": 0, "is_resolution": 0,
+        "obs_record_enable": 0, "is_overseas": 0, "auto_clip_enable": 0,
+        "osd_enable": False, "osd_timer_enable": False, "osd_time": "00:00",
+        "alpha": .85, "jitter_buffer_sec": 0}, contains='"id"'),
 ]
 
 def page_order_cases(label, path, number, title):
@@ -542,11 +556,18 @@ def sync_templates(group: str, overwrite: bool = True) -> list[dict[str, Any]]:
     result = []
     with db() as conn:
         for item in templates:
-            old = conn.execute("SELECT id FROM cases WHERE module=? AND category=? AND name=?",
+            old = conn.execute("SELECT id,method,path,assertions FROM cases WHERE module=? AND category=? AND name=?",
                                (MODULE, category, item["name"])).fetchone()
             values = (item["method"], item["path"], "{}", json.dumps(item["params"], ensure_ascii=False),
                       item["body"], json.dumps(item["assertions"], ensure_ascii=False))
             if old and not overwrite:
+                # Upgrade only unchanged legacy checks, preserving edited cases.
+                checks = item["assertions"]
+                if (item["name"] in {"直接创建预约（无需支付）", "查询预约详情", "查询直播详情",
+                                     "获取场地直播选项", "校验服务器资源"} and old["method"] == item["method"]
+                        and old["path"] == item["path"] and checks[-1]["type"] == "json_code"
+                        and json.loads(old["assertions"]) == checks[:-1]):
+                    conn.execute("UPDATE cases SET assertions=? WHERE id=?", (values[-1], old["id"]))
                 continue
             if old:
                 conn.execute("UPDATE cases SET method=?,path=?,headers=?,params=?,body=?,assertions=? WHERE id=?",
@@ -711,13 +732,13 @@ async def run_case(case_id: int, environment_id: int = 1, allow_write: bool = Fa
                 headers["Authorization"] = f"Bearer {token}"
                 response = await client.request(case["method"], url, headers=headers, params=params, **content)
             status = response.status_code
-            response_body = response.text if case["module"] == catalog.MODULE else response.text[:100000]
+            response_body = response.text
     except Exception as exc: error = str(exc)
     duration = round((time.perf_counter() - started) * 1000)
     checks = [{**item, "passed": assertion_passed(item, status, response_body)} for item in case["assertions"]]
     details = None
-    safe_body = redact(response_body, [token, str(variables.get("voucher_code", ""))])
-    secrets = [token, str(variables.get("voucher_code", ""))]
+    secrets = [token, str(variables.get("voucher_code", "")), str(variables.get("auth_code") or "")]
+    safe_body = redact(response_body, secrets)[:100000]
     if case["module"] == catalog.MODULE:
         secrets.extend(str(v) for k, v in variables.items() if catalog.PRIVATE.search(k) and v)
         details = catalog.execution_details(url, headers, params, body, response_body, status, secrets, checks)
