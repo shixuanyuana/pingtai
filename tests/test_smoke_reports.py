@@ -81,6 +81,35 @@ def test_live_continuation_updates_one_record(tmp_path, monkeypatch):
     client.close()
 
 
+def test_delete_venue_records_cleanup_history(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "venue.db")
+    main.init_db()
+    monkeypatch.setattr(main, "ensure_token", AsyncMock(return_value={"token": "private-value"}))
+    request = AsyncMock(side_effect=[
+        httpx.Response(200, json={"code": 200, "data": {"id": 901}}),
+        httpx.Response(200, json={"code": 200, "data": {"id": 902, "shop_id": 901}}),
+        httpx.Response(200, json={"code": 200}),
+        httpx.Response(200, json={"code": 200}),
+    ])
+    monkeypatch.setattr(httpx.AsyncClient, "request", request)
+    client = TestClient(main.app)
+    created = client.post("/api/scenarios/create-venue/run", json={
+        "environment_id": 1, "allow_write": True, "name": "报告球馆",
+        "stores_name": "报告场地",
+    }).json()
+    assert created["status"] == "passed"
+    target = client.get("/api/scenarios/delete-venue?environment_id=1").json()
+    deleted = client.post("/api/scenarios/delete-venue/run", json={
+        "environment_id": 1, "version": target["version"],
+    }).json()
+    assert deleted["status"] == "passed"
+    history = client.get("/api/smoke-reports?environment_id=1").json()["runs"]
+    assert [run["name"] for run in history[:2]] == ["删除场地和球馆", "添加球馆和场地"]
+    assert all(run["status"] == "passed" for run in history[:2])
+    assert request.await_count == 4
+    client.close()
+
+
 def test_device_summary_is_scoped_to_current_action():
     create = {"name": "创建设备", "status": "passed", "form": {"secret": "private-value"}}
     delete = {"name": "删除设备", "status": "failed", "body": {"ids": [1]}}

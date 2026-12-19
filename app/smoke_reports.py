@@ -151,7 +151,12 @@ def register(app, database_path, sessions):
                     error = "场景执行异常，请检查服务日志"
                     raise
                 finally:
-                    if env_id is not None and payload.allow_write:
+                    # Delete/cleanup scenarios do not expose an allow_write
+                    # field: reaching the endpoint already means the caller
+                    # explicitly requested the cleanup. Keep their execution
+                    # history instead of failing in the reporting wrapper
+                    # after the business requests have completed.
+                    if env_id is not None and getattr(payload, "allow_write", True):
                         try:
                             active = sessions.get(result.get("session_id"), session)
                             run_id = active.setdefault("report_run_id", uuid.uuid4().hex)

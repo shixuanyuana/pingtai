@@ -64,7 +64,7 @@ class ReportTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 200)
                     report = wait_report(response.json()["id"])
                     self.assertEqual(report["status"], "completed", report)
-                    self.assertEqual((report["total"], report["passed_count"], report["failed_count"], report["skipped_count"]), (4, 1, 2, 1))
+                    self.assertEqual((report["total"], report["passed_count"], report["failed_count"], report["skipped_count"]), (4, 1, 1, 2))
                     self.assertEqual(requests, ["/pass", "/fail"])
                     page = client.get(report["url"])
                     self.assertEqual(page.status_code, 200)

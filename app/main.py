@@ -737,8 +737,12 @@ async def run_case(case_id: int, environment_id: int = 1, allow_write: bool = Fa
     if managed_token:
         token = (await ensure_token(environment_id))["token"]
     variables = {**env.get("variables", {}), **({"token": token} if token else {})}
-    if case["module"] == catalog.MODULE and inputs is not None:
-        variables = {**inputs, "token": token}
+    if inputs is not None:
+        # Report fixtures may provide generated values and ready related IDs.
+        # Imported documentation cases intentionally use only the submitted
+        # values; built-in cases merge them over the environment variables.
+        variables = ({**inputs, "token": token} if case["module"] == catalog.MODULE
+                     else {**variables, **inputs, "token": token})
     try:
         if not env["base_url"].startswith(("http://", "https://")): raise ValueError("Base URL 必须以 http:// 或 https:// 开头")
         url = env["base_url"].rstrip("/") + "/" + resolve_text(case["path"].lstrip("/"), variables)

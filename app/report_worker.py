@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from app.reports import connect, public_report, report_directory, export_report
+from app.test_data import TestDataContext, case_markers, MissingPrecondition, is_exception_case
 
 
 def run(database, report_id):
@@ -66,13 +67,19 @@ def run(database, report_id):
 
             def pytest_generate_tests(self, metafunc):
                 if "case" in metafunc.fixturenames:
-                    metafunc.parametrize("case", [case["id"] for case in cases])
+                    params = [pytest.param(case["id"], marks=[getattr(pytest.mark, name) for name in
+                                      case_markers(case["method"], case["path"])]) for case in cases]
+                    metafunc.parametrize("case", params)
 
             @pytest.fixture
-            def report_executor(self):
-                return self.execute
+            def test_data(self):
+                return TestDataContext(database, job["environment_id"], acquire_token=main.ensure_token)
 
-            def execute(self, case_id):
+            @pytest.fixture
+            def report_executor(self, test_data):
+                return lambda case_id: self.execute(case_id, test_data)
+
+            def execute(self, case_id, test_data):
                 case = next(case for case in cases if case["id"] == case_id)
                 allure.dynamic.title(scrub(case["name"]))
                 allure.dynamic.suite(scrub(case["category"]))
@@ -85,9 +92,27 @@ def run(database, report_id):
                     current = conn.execute("SELECT * FROM cases WHERE id=?", (case["id"],)).fetchone()
                 if current is None or dict(current) != case:
                     pytest.fail("用例在报告创建后发生变化，请重新生成报告")
+                preflight = test_data.preflight(case)
+                try:
+                    assertion_items = json.loads(case["assertions"] or "[]")
+                except (TypeError, ValueError):
+                    assertion_items = []
+                entry["preflight"] = {
+                    "missing": preflight.missing,
+                    "sources": preflight.sources,
+                    "exception_case": is_exception_case(case["name"], assertion_items),
+                }
+                if not preflight.ok:
+                    pytest.skip(preflight.reason + "；异常测试数据保留，不自动改写")
                 tick = time.perf_counter()
                 try:
-                    result = asyncio.run(main.run_case(case["id"], job["environment_id"], bool(job["allow_write"]), ""))
+                    try:
+                        authorization = asyncio.run(test_data.token_header())
+                    except MissingPrecondition as exc:
+                        pytest.skip(str(exc))
+                    result = asyncio.run(main.run_case(
+                        case["id"], job["environment_id"], bool(job["allow_write"]), authorization,
+                        preflight.variables or None))
                     with main.db() as conn:
                         record = dict(conn.execute("SELECT * FROM runs WHERE id=?", (result["id"],)).fetchone())
                     for field in ("request_headers", "request_params", "request_body", "response_body", "assertion_results"):
