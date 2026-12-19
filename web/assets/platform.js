@@ -237,7 +237,7 @@ async function showDeleteLive() {
       check_required: "上次执行未全部成功，请核查各步骤结果后处理。",
     };
     $("deleteLiveTarget").textContent =
-      `环境：${env?.name || environmentId}\n直播名称：${target.name || "—"}\n预约ID：${target.reservation_id || "—"}\n球局ID：${target.match_id || "—"}\n${target.status === "ready" ? "1. DELETE /develop/reservations\n2. POST /develop/matches-end/" + target.match_id : messages[target.status] || target.status}`;
+      `环境：${env?.name || environmentId}\n直播名称：${target.name || "—"}\n预约ID：${target.reservation_id || "—"}\n球局ID：${target.match_id || "—"}\n${target.status === "ready" ? "1. POST /develop/matches-end/" + target.match_id + "\n2. GET /develop/matches 核对关联\n3. DELETE /develop/reservations\n4–5. GET /develop/reservations 两次复查" : messages[target.status] || target.status}`;
     $("deleteLiveRun").disabled = target.status !== "ready";
   } catch (e) {
     $("deleteLiveTarget").textContent = e.message;
@@ -247,7 +247,7 @@ async function runDeleteLive() {
   const target = deleteLiveTarget;
   if (!target) return;
   if (
-    !confirm(`确认删除直播“${target.name}”的预约 ${target.reservation_id}，随后结束球局 ${target.match_id}？`)
+    !confirm(`确认结束直播“${target.name}”（球局 ${target.match_id}），核对关联后删除预约 ${target.reservation_id}？`)
   )
     return;
   $("deleteLiveRun").disabled = true;
@@ -264,13 +264,13 @@ async function runDeleteLive() {
     });
     $("deleteLiveResult").textContent =
       (result.status === "passed"
-        ? "删除直播场景完成"
+        ? "直播已结束，预约已删除并复查"
         : "执行未全部成功；后续步骤未执行或未确认成功，请核查") +
       "\n" +
       result.steps
         .map(
           (s) =>
-            s.name + " · " + s.status + " · HTTP " + s.http_status + "\n" + (s.response || s.error || ""),
+            s.name + " · " + s.status + " · HTTP " + s.http_status + " · 业务码 " + (s.business_code ?? "未返回") + "\n" + (s.response || s.error || ""),
         )
         .join("\n\n");
   } catch (e) {
@@ -311,13 +311,16 @@ async function showCancelRecording(expectedId = null) {
 async function runCancelRecording() {
   const target = cancelRecordingTarget;
   if (!target || target.status !== "ready" || target.environment_id !== Number($("environmentId").value)) return;
-  if (!confirm(`确认取消录像“${target.name}”（ID ${target.recording_id}）？`)) return;
+  const reason = $("cancelRecordingReason").value.trim();
+  if (!reason) return alert("请填写取消原因");
+  if (!confirm(`确认取消录像“${target.name}”（ID ${target.recording_id}）？可能触发退款申请。`)) return;
   $("cancelRecordingRun").disabled = true;
   try {
     const result = await api("/api/scenarios/cancel-recording/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        request_reason: reason,
         environment_id: target.environment_id,
         version: target.version,
         allow_write: true,
@@ -325,7 +328,8 @@ async function runCancelRecording() {
     });
     if (target !== cancelRecordingTarget) return;
     $("cancelRecordingResult").textContent =
-      (result.status === "passed" ? "取消成功" : "取消未确认成功，请核查业务状态") +
+      (result.status === "passed" ? "取消成功，已复查列表" : "场景未通过，请核查业务状态") +
+      "\n" + result.steps.map(s => s.name + " · " + s.status + " · 业务码 " + (s.business_code ?? "未返回")).join("\n") +
       "\n" +
       result.path +
       "\n" +
@@ -355,22 +359,26 @@ const businessScenarios = [
     card: "scenarioCard",
     nav: "scenarioNav",
     title: "创建直播",
-    flow: "登录鉴权 → 创建预约订单 → 关联授权码创建直播 → 查询直播列表",
+    flow: "登录鉴权 → 创建预约订单 → 核对预约详情 → 关联授权码创建直播 → 查询直播列表",
     open: showScenarioPage,
   },
   {
     card: "recordingScenarioCard",
     nav: "recordingScenarioNav",
     title: "创建录像",
-    flow: "登录鉴权 → 创建录像 → 查询录像列表",
+    flow: "查询设备 → 预览价格 → 创建录像 → 查询月计划 → 查询录像列表",
     open: showRecordingScenarioPage,
   },
   {
     card: "highlightCard",
     nav: "highlightNav",
     title: "打点创建集锦",
-    flow: "关联录像 ID → 录像打点 → 创建集锦 → 下发剪辑任务",
+    flow: "核对面板 → 录像打点 → 复查打点 → 下发集锦剪辑任务",
     open: showHighlight,
+  },
+  {
+    card: "viewHighlightCard", nav: "viewHighlightNav", title: "查看打点集锦",
+    flow: "集锦列表 → 集锦详情 → 核对视频和打点", open: showViewHighlight,
   },
   {
     card: "venueCard",
@@ -390,14 +398,14 @@ const businessScenarios = [
     card: "cancelRecordingDialog",
     nav: "cancelRecordingNav",
     title: "取消录像",
-    flow: "读取最近一次创建的录像 → 登录鉴权 → 取消对应录像",
+    flow: "关联最近创建的录像 → 填写取消原因 → 取消录像 → 复查录像列表",
     open: showCancelRecording,
   },
   {
     card: "deleteLiveDialog",
     nav: "deleteLiveNav",
-    title: "删除直播",
-    flow: "读取最近创建的直播 → 删除关联预约 → 结束球局",
+    title: "删除预约与直播",
+    flow: "读取最近创建的直播 → 结束直播 → 核对直播列表 → 删除预约 → 两次复查预约列表",
     open: showDeleteLive,
   },
   {
@@ -625,15 +633,55 @@ function scenarioTimes(start, durationMinutes) {
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
   return { start_time: format(start), end_time: format(end) };
 }
+function storeField(attribute) {
+  return `<label>场地 *<select required disabled data-${attribute}="store_id"><option value="">正在查询当前账号的场地…</option></select>
+    <button type="button" class="secondary" onclick="loadStores(this.previousElementSibling)">刷新场地</button></label>`;
+}
+const storeLoads = new WeakMap();
+async function loadStores(select) {
+  if (!select) return;
+  const envId = $("environmentId").value;
+  const request = {};
+  storeLoads.set(select, request);
+  const current = () => select.isConnected && storeLoads.get(select) === request && envId === $("environmentId").value;
+  const recording = select.hasAttribute("data-recording-scenario-variable");
+  const confirm = $(recording ? "recordingScenarioWriteConfirm" : "scenarioWriteConfirm");
+  confirm.checked = false;
+  select.onchange = () => { confirm.checked = false; };
+  select.disabled = true;
+  select.replaceChildren(new Option("正在查询当前账号的场地…", ""));
+  try {
+    const rows = await api("/api/scenarios/store-options?environment_id=" + encodeURIComponent(envId));
+    if (!current()) return;
+    const available = rows.filter(row => !row.disabled);
+    select.replaceChildren(new Option(available.length ? "请选择场地" : "当前账号暂无可用场地", ""));
+    for (const row of rows) {
+      const option = new Option([row.shop, row.name].filter(Boolean).join(" / ") + (row.disabled ? "（停用）" : ""), row.id);
+      option.disabled = row.disabled;
+      select.add(option);
+    }
+    const preferred = recording ? 301 : 116;
+    const choice = available.find(row => row.id === preferred) || (available.length === 1 && available[0]);
+    if (choice) select.value = String(choice.id);
+    select.disabled = !available.length;
+    select.dataset.environment = envId;
+  } catch (error) {
+    if (current()) select.replaceChildren(new Option("加载失败，请登录后刷新场地：" + error.message, ""));
+  }
+}
+function selectedStore(container) {
+  const field = $(container).querySelector("select");
+  if (field && !field.disabled && field.value && field.dataset.environment === $("environmentId").value) return true;
+  alert("请先选择当前环境的可用场地");
+  return false;
+}
 async function showScenarioPage() {
   activatePage("scenarioCard", "scenarioNav");
   if (!scenarioSessionId)
     scenarioOpenDefaults = {
-      store_id: 300,
-      voucher_code: "VP2026110985535A6DG5ZCFF7FX",
-      matches_name: "",
-      device_id: "",
-      ...scenarioTimes(new Date(Math.floor(Date.now() / 60000) * 60000), 60),
+      voucher_code: "",
+      matches_name: "荣耀直播联谊赛",
+      ...scenarioTimes(new Date(Math.floor(Date.now() / 60000) * 60000), 20),
     };
   if (!scenarioDefinition) scenarioDefinition = await api("/api/scenarios/create-live");
   renderScenario();
@@ -649,20 +697,20 @@ function renderScenario(fields = scenarioDefinition?.fields || []) {
   const values = { ...(env?.variables || {}), ...scenarioOpenDefaults };
   $("scenarioFields").innerHTML = fields
     .map(
-      (f) =>
+      (f) => f.name === "store_id" ? storeField("scenario-variable") :
         `<label>${esc(f.label)}${f.required ? " *" : ""}<input data-scenario-variable="${esc(f.name)}" value="${esc(values[f.name] ?? f.default ?? "")}" placeholder="${esc(f.hint)}" ${f.readonly ? "readonly" : ""}></label>`,
     )
     .join("");
+  loadStores($("scenarioFields").querySelector("select"));
 }
 async function showRecordingScenarioPage() {
   activatePage("recordingScenarioCard", "recordingScenarioNav");
   $("recordingScenarioResult").textContent = "";
   $("recordingScenarioWriteConfirm").checked = false;
   recordingScenarioOpenDefaults = {
-    recording_name: "自动录像",
-    store_id: 300,
-    voucher_code: "VP2026110985535A6DG5ZCFF7FX",
-    ...scenarioTimes(new Date(), 30),
+    recording_name: "录像",
+    voucher_code: "",
+    ...scenarioTimes(new Date(Math.floor(Date.now() / 60000) * 60000), 20),
   };
   if (!recordingScenarioDefinition)
     recordingScenarioDefinition = await api("/api/scenarios/create-recording");
@@ -679,15 +727,17 @@ function renderRecordingScenario(fields = recordingScenarioDefinition?.fields ||
   const values = { ...(env?.variables || {}), ...recordingScenarioOpenDefaults };
   $("recordingScenarioFields").innerHTML = fields
     .map(
-      (f) =>
+      (f) => f.name === "store_id" ? storeField("recording-scenario-variable") :
         `<label>${esc(f.label)}${f.required ? " *" : ""}<input data-recording-scenario-variable="${esc(f.name)}" value="${esc(values[f.name] ?? f.default ?? "")}" placeholder="${esc(f.hint)}"></label>`,
     )
     .join("");
+  loadStores($("recordingScenarioFields").querySelector("select"));
 }
 function recordingScenarioVariables() {
   const variables = {};
   document.querySelectorAll("[data-recording-scenario-variable]").forEach((input) => {
-    if (input.value.trim()) variables[input.dataset.recordingScenarioVariable] = typedValue(input.value);
+    if (input.value.trim()) variables[input.dataset.recordingScenarioVariable] =
+      input.dataset.recordingScenarioVariable === "store_id" ? Number(input.value) : input.value.trim();
   });
   return variables;
 }
@@ -698,6 +748,7 @@ function renderRecordingScenarioResult(result) {
     `<strong>${esc(result.message || "场景已更新")}</strong>${result.steps.map((step, index) => `<div class="scenario-run"><h3>${index + 1}. ${esc(step.name)} · ${esc(step.status)} · HTTP ${step.http_status || "-"}</h3>${step.association ? `<div class="muted">${esc(step.association)}</div>` : ""}${step.error ? `<div class="bad">${esc(step.error)}</div>` : ""}<pre>${esc(step.response || "")}</pre></div>`).join("")}`;
 }
 async function runCreateRecordingScenario() {
+  if (!selectedStore("recordingScenarioFields")) return;
   const env = environments.find((x) => String(x.id) === $("environmentId").value);
   if (!env) return;
   if (!$("recordingScenarioWriteConfirm").checked) {
@@ -763,6 +814,7 @@ function renderScenarioResult(result) {
   }
 }
 async function runCreateLiveScenario() {
+  if (!selectedStore("scenarioFields")) return;
   const env = environments.find((x) => String(x.id) === $("environmentId").value);
   if (!env) return;
   if (!$("scenarioWriteConfirm").checked) {
@@ -921,7 +973,9 @@ async function environmentChanged() {
     closeResult();
     closeParameters();
     recordingScenarioOpenDefaults = null;
-    if (businessScenarios.some((item) => $(item.card).classList.contains("active"))) showSmokeHome();
+    if ($("recordingScenarioCard").classList.contains("active")) showRecordingScenarioPage();
+    else if ($("scenarioCard").classList.contains("active")) showScenarioPage();
+    else if (businessScenarios.some((item) => $(item.card).classList.contains("active"))) showSmokeHome();
   }
   showTokenState({});
   allRuns = [];
@@ -1276,9 +1330,40 @@ async function load() {
 load().catch((e) => alert(e.message));
 
 let highlightView = 0;
+function highlightKey(env) {
+  return "highlight:" + env.id + ":" + env.base_url;
+}
+
+function showViewHighlight() {
+  activatePage("viewHighlightCard", "viewHighlightNav");
+  const env = environments.find(e => e.id === Number($("environmentId").value));
+  if (!env) return;
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(highlightKey(env)) || "null"); } catch {}
+  const values = saved || {recording_id:"261211ozqnah", highlight_id:101, video_id:509, recording_tags_id:505, highlight_name:"随便"};
+  $("viewHighlightSource").textContent = env.name + (saved ? " · 已关联本机当前环境上次剪辑任务。可修改各 ID。" : " · HAR 示例，可按当前环境修改各 ID。");
+  for (const input of $("viewHighlightForm").querySelectorAll("input")) input.value = values[input.name] ?? "";
+  $("viewHighlightResult").textContent = "";
+}
+
+async function runViewHighlight(event) {
+  event.preventDefault();
+  const body = {environment_id:Number($("environmentId").value)};
+  for (const input of event.target.querySelectorAll("input")) {
+    if (input.value.trim()) body[input.name] = input.type === "number" ? input.valueAsNumber : input.value.trim();
+  }
+  const output = $("viewHighlightResult");
+  output.textContent = "正在核对…";
+  try {
+    const result = await api("/api/scenarios/view-highlight/run", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+    if (body.environment_id !== Number($("environmentId").value)) return;
+    output.textContent = [result.message, ...result.steps.map(s => s.name + " · " + s.status + " · 业务码 " + s.business_code)].join("\n");
+  } catch (error) { output.textContent = error.message; }
+}
+
 function resetHighlightLinks() {
   $("highlightTagLink").textContent = "提取打点 ID 和实际片段区间";
-  $("highlightCreateLink").textContent = "提取集锦 ID";
+  $("highlightCreateLink").textContent = "复查打点 ID 和区间";
   $("highlightClipLink").textContent = "关联前两步结果，检查任务 ID";
 }
 
@@ -1289,7 +1374,7 @@ async function showHighlight(expectedId = null) {
   const form = $("highlightForm");
   form.reset();
   resetHighlightLinks();
-  const values = parameterDefaults({ category: "录像集锦" }, env?.variables || {});
+  const values = {highlight_name:"随便", recording_tag_panels_id:222, video_time:10};
   for (const input of form.querySelectorAll("input:not([type=checkbox])")) {
     if (input.name !== "recording_id" && values[input.name] != null) input.value = values[input.name];
   }
@@ -1302,14 +1387,11 @@ async function showHighlight(expectedId = null) {
   let edited = false;
   field.oninput = () => {
     edited = true;
+    form.elements.existing_tag.value = "";
     source.textContent = "使用手动填写的录像 ID，请确认录像已可剪辑。";
     form.elements.confirm_write.checked = false;
   };
-  if (expectedId === null) {
-    field.value = "2871";
-    source.textContent = "默认录像 ID 为 2871，可手动修改。";
-    return;
-  }
+  field.value = "261211ozqnah";
   source.textContent = "正在关联当前环境的录像…";
   if (!env) {
     source.textContent = "请先选择执行环境。";
@@ -1320,10 +1402,11 @@ async function showHighlight(expectedId = null) {
     if (edited || view !== highlightView || env.id !== Number($("environmentId").value)) return;
     if (target.status !== "ready" || !target.recording_id || target.base_url !== env.base_url ||
         (expectedId && String(target.recording_id) !== String(expectedId))) {
-      source.textContent = "当前没有可自动关联的录像，或最近录像已变化。请填写可剪辑的录像 ID。";
+      source.textContent = "未关联到当前录像，已填入 HAR 示例，请核对录像、面板和标签 ID。";
       return;
     }
     field.value = target.recording_id;
+    if (field.value !== "261211ozqnah") form.elements.existing_tag.value = "";
     form.elements.confirm_write.checked = false;
     source.textContent = `已关联「创建录像」的结果：${target.name}（ID ${target.recording_id}）。可改填其他录像 ID。`;
   } catch {
@@ -1344,7 +1427,20 @@ async function runHighlight(event) {
   const output = $("highlightResult");
   const payload = { environment_id: Number($("environmentId").value), allow_write: form.elements.confirm_write.checked };
   for (const input of form.querySelectorAll("input:not([type=checkbox])")) {
+    if (!input.value.trim()) continue;
     payload[input.name] = input.type === "number" ? input.valueAsNumber : input.value.trim();
+  }
+  const env = environments.find(e => e.id === payload.environment_id);
+  payload.extra_points = [];
+  for (const line of $("extraPoints").value.split(/\n/)) {
+    if (!line.trim()) continue;
+    const parts = line.trim().split(/[,，\s]+/).map(Number);
+    if (parts.length !== 4 || !parts.every(Number.isInteger)) {
+      output.textContent = "每行追加打点须填写四个整数";
+      return;
+    }
+    const [tag_id, video_time, duration_start, duration_end] = parts;
+    payload.extra_points.push({tag_id, video_time, duration_start, duration_end});
   }
   button.disabled = true;
   resetHighlightLinks();
@@ -1359,10 +1455,18 @@ async function runHighlight(event) {
     if (link.recording_tags_id) {
       $("highlightTagLink").textContent = `打点 ${link.recording_tags_id} · ${link.clip_start_time}–${link.clip_end_time} 秒`;
     }
-    if (link.highlight_id) $("highlightCreateLink").textContent = "集锦 ID：" + link.highlight_id;
+    if (link.clips) $("highlightCreateLink").textContent = "打点 ID：" + link.clips.map(c => c.recording_tags_id).join("、");
+    if (result.status === "passed" && env) {
+      try {
+        localStorage.setItem(highlightKey(env), JSON.stringify({recording_id: link.recording_id,
+          recording_tags_id: link.recording_tags_id, highlight_name: payload.highlight_name, highlight_id: link.highlight_id}));
+      } catch { result.message += " 浏览器未保存关联，请手动填写查看参数。"; }
+    }
     if (link.task_id) $("highlightClipLink").textContent = "任务 ID：" + link.task_id;
     for (const [index, element] of ["highlightTagLink", "highlightCreateLink", "highlightClipLink"].entries()) {
-      const step = result.steps[index];
+      const step = [result.steps.find(s => s.name === "录像打点 1"),
+        result.steps.filter(s => s.name.startsWith("复查打点")).pop(),
+        result.steps.find(s => s.name === "下发集锦剪辑任务")][index];
       if (!step) $(element).textContent = "未执行";
       else if (step.status !== "passed") $(element).textContent = step.error || "执行失败";
     }

@@ -15,7 +15,8 @@ from app.reports import connect, export_report, public_report, report_directory
 
 SCENARIOS = {
     "create-highlight": "打点创建集锦",
-    "create-live": "创建直播", "delete-live": "删除直播",
+    "view-highlight": "查看打点集锦",
+    "create-live": "创建直播", "delete-live": "删除预约与直播",
     "create-recording": "创建录像", "cancel-recording": "取消录像",
     "create-venue": "添加球馆和场地", "delete-venue": "删除场地和球馆",
     "create-device": "创建设备并关联场地", "delete-device": "删除本次设备",

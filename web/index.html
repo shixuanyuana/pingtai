@@ -35,12 +35,13 @@
           <button id="smokeHomeNav" class="nav" onclick="showSmokeHome()">全部业务场景</button>
           <button id="smokeReportsNav" class="nav" onclick="showSmokeReports()">冒烟报告 · Allure</button>
           <button id="scenarioNav" class="nav" onclick="showScenarioPage()">创建直播场景</button>
-          <button class="nav" id="deleteLiveNav" onclick="showDeleteLive()">删除直播场景</button>
+          <button class="nav" id="deleteLiveNav" onclick="showDeleteLive()">删除预约与直播</button>
           <button id="recordingScenarioNav" class="nav" onclick="showRecordingScenarioPage()">
             创建录像场景
           </button>
           <button class="nav" id="cancelRecordingNav" onclick="showCancelRecording()">取消录像场景</button>
           <button class="nav" id="highlightNav" onclick="showHighlight()">打点创建集锦场景</button>
+          <button class="nav" id="viewHighlightNav" onclick="showViewHighlight()">查看打点集锦</button>
           <button class="nav" id="venueNav" onclick="showVenueScenario()">添加球馆和场地场景</button>
           <button class="nav" id="deleteVenueNav" onclick="showDeleteVenue()">删除场地和球馆场景</button>
           <button class="nav" id="deviceCreateNav" onclick="showDeviceCreate()">创建设备并关联场地</button>
@@ -204,7 +205,7 @@
             <p class="account-note" id="highlightEnv"></p>
             <div class="scenario-flow">
               <div class="scenario-step"><b>1. 录像打点</b><span id="highlightTagLink">提取打点 ID 和实际片段区间</span></div>
-              <div class="scenario-step"><b>2. 创建集锦</b><span id="highlightCreateLink">提取集锦 ID</span></div>
+              <div class="scenario-step"><b>2. 核对打点</b><span id="highlightCreateLink">确认实际片段</span></div>
               <div class="scenario-step"><b>3. 下发剪辑任务</b><span id="highlightClipLink">关联前两步结果，检查任务 ID</span></div>
             </div>
             <form id="highlightForm" onsubmit="runHighlight(event)">
@@ -220,10 +221,31 @@
                 <label>向前截取（秒） <strong class="required-mark">*</strong><input type="number" name="duration_start" required min="0" value="5"></label>
                 <label>向后截取（秒） <strong class="required-mark">*</strong><input type="number" name="duration_end" required min="0" value="5"></label>
               </div>
+              <label>已有打点 ID（可清空，仅限同一录像）<input type="number" name="existing_tag" min="1" value="505"></label>
+              <label>追加打点（每行按标签 ID、打点秒数、向前秒数、向后秒数填写，清空则只新增第一条）
+                <textarea id="extraPoints" rows="3">263,11,3,3
+268,12,3,3
+275,13,3,3</textarea></label>
               <label class="write-check"><input type="checkbox" name="confirm_write" required>确认在当前环境打点、创建集锦并下发剪辑任务</label>
               <button id="highlightSubmit">开始打点创建集锦</button>
             </form>
             <div class="scenario-result muted" id="highlightResult" role="status"></div>
+            <button type="button" onclick="showViewHighlight()">查看打点集锦</button>
+          </section>
+          <section id="viewHighlightCard" class="card scenario-only">
+            <h2>查看打点集锦</h2>
+            <p class="account-note" id="viewHighlightSource"></p>
+            <form id="viewHighlightForm" onsubmit="runViewHighlight(event)">
+              <div class="parameter-fields">
+                <label>录像 ID<input name="recording_id" required></label>
+                <label>集锦名称（集锦 ID 留空时查找）<input name="highlight_name"></label>
+                <label>集锦 ID<input name="highlight_id" type="number" min="1"></label>
+                <label>打点 ID<input name="recording_tags_id" type="number" min="1"></label>
+                <label>集锦视频 ID（可留空自动匹配）<input name="video_id" type="number" min="1"></label>
+              </div>
+              <button>查询并核对集锦视频</button>
+            </form>
+            <pre id="viewHighlightResult"></pre>
           </section>
           <section id="scenarioCard" class="card scenario-only">
             <div class="section-title">
@@ -231,7 +253,7 @@
               <span class="tag">按顺序执行</span>
             </div>
             <div class="account-note">
-              本场景会在当前所选环境创建预约和直播数据：创建预约订单 → 创建直播 → 查询直播列表。预约响应中的
+              本场景会在当前所选环境创建预约和直播数据：创建预约订单 → 核对预约详情 → 创建直播 → 查询直播列表。预约响应中的
               <code>data.auth_code</code> 会自动填到创建直播的 <code>server_sn</code>。
             </div>
             <div class="scenario-flow" id="scenarioFlow"></div>
@@ -253,8 +275,8 @@
               <span class="tag">按顺序执行</span>
             </div>
             <div class="account-note">
-              本场景会在当前所选环境创建录像数据：创建录像 → 查询录像列表。列表请求固定使用
-              <code>page_num=1</code>、<code>page_size=20</code>、<code>type=video</code>。
+              按场地查询设备 → 预览录像价格 → 创建录像 → 查询月计划 → 查询录像列表。列表请求固定使用
+              <code>page_num=1</code>、<code>page_size=20</code>、<code>type=video</code>。凭证留空时仅使用环境和场地均匹配的本机录像 HAR。创建可能扣费。
             </div>
             <div class="scenario-flow" id="recordingScenarioFlow"></div>
             <div id="recordingScenarioFields" class="parameter-fields"></div>
@@ -386,15 +408,16 @@
       <h2>取消录像场景</h2>
       <p>自动关联当前环境最近一次创建成功的录像。</p>
       <pre id="cancelRecordingTarget" style="max-width: none"></pre>
+      <label>取消原因<input id="cancelRecordingReason" value="48156" required></label>
       <button id="cancelRecordingRun" onclick="runCancelRecording()">取消这条录像</button>
       <button class="secondary" onclick="showAccountPage()">关闭</button>
       <pre id="cancelRecordingResult" style="max-width: none; max-height: 350px"></pre>
     </section>
     <section id="deleteLiveDialog" class="card scenario-only">
-      <h2>删除直播场景</h2>
-      <p>关联当前环境最近创建的直播，按顺序删除预约、结束球局。</p>
+      <h2>删除预约与直播</h2>
+      <p>关联当前环境最近创建的直播，先结束直播并核对预约关联，再删除预约并两次复查预约列表。</p>
       <pre id="deleteLiveTarget" style="max-width: none"></pre>
-      <button id="deleteLiveRun" onclick="runDeleteLive()">删除这场直播</button>
+      <button id="deleteLiveRun" onclick="runDeleteLive()">结束直播并删除预约</button>
       <button class="secondary" onclick="showAccountPage()">关闭</button>
       <pre id="deleteLiveResult" style="max-width: none; max-height: 400px"></pre>
     </section>

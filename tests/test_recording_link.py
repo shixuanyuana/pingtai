@@ -37,12 +37,13 @@ def test_create_then_cancel(environment, monkeypatch, mode):
                      recording_status="running" if mode == "wrong_status" else "cancelled",
                      video_status="cancelled", refund_apply={"success": False, "message": "no refund"})
     request = AsyncMock(side_effect=[httpx.Response(200, json={"code": 200, "data": data})
-                                     for data in (created, {"list": rows}, cancelled)])
+                                     for data in ([], {}, created, [], {"list": rows}, cancelled, {"data": []})])
+    fields["voucher_code"] = "mock"
     monkeypatch.setattr(httpx.AsyncClient, "request", request)
     result = asyncio.run(main.run_create_recording_scenario(
         main.ScenarioRunIn(environment_id=environment, variables=fields, allow_write=True)))
     target = main.get_recording_target(environment)
-    payload = main.CancelRecordingIn(environment_id=environment, version=target["version"], allow_write=True)
+    payload = main.RecordingCancellation(environment_id=environment, version=target["version"], allow_write=True)
     if mode == "ambiguous":
         assert target["status"] == "missing_id"
         assert result["state"] == "failed"
@@ -50,8 +51,11 @@ def test_create_then_cancel(environment, monkeypatch, mode):
         assert result["variables"]["recording_id"] == target["recording_id"] == key
         assert target["status"] == "ready"
         outcome = asyncio.run(main.cancel_recording_scenario(payload))
-        assert request.call_args.args[0] == "POST"
-        assert request.call_args.args[1].endswith("/develop/recordings/cancel/" + key)
+        cancel = request.await_args_list[5]
+        assert cancel.args[0] == "POST"
+        assert cancel.args[1].endswith("/develop/recordings/cancel/" + key)
+        assert cancel.kwargs["json"] == {"request_reason": "48156"}
+        assert request.await_args_list[3].kwargs["params"]["end_time"] == "2030-01-31"
         assert outcome["refund_message"] == "no refund"
         failed = mode.startswith("wrong")
         assert outcome["status"] == ("failed" if failed else "passed")
@@ -59,4 +63,4 @@ def test_create_then_cancel(environment, monkeypatch, mode):
     with pytest.raises(HTTPException) as error:
         asyncio.run(main.cancel_recording_scenario(payload))
     assert error.value.status_code == 409
-    assert request.await_count == (2 if mode == "ambiguous" else 3)
+    assert request.await_count == (5 if mode == "ambiguous" else 6 if mode.startswith("wrong") else 7)

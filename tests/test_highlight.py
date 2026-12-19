@@ -33,6 +33,28 @@ PAYLOAD = dict(environment_id=1, allow_write=True, recording_id="00test", tag_id
 URL = "/api/scenarios/create-highlight/run"
 
 
+def test_batch_and_view(client, monkeypatch):
+    panel = dict(recording_tag_panels_id=3, tags=[dict(tags_id=1)])
+    video = dict(highlight_videos_id=10, recording_id="00test", recording_tags_id=72, highlights_id=23)
+    request = mock_requests(monkeypatch, [panel], TAG, [TAG], TASK,
+                            {"result": [dict(CREATE, highlights_name="demo")]},
+                            dict(CREATE, videos=[video]), video)
+    result = client.post(URL, json=dict(PAYLOAD, extra_points=[])).json()
+    assert result["status"] == "passed"
+    assert request.call_args.kwargs["json"]["highlight_id"] is None
+    view = client.post("/api/scenarios/view-highlight/run", json=dict(
+        environment_id=1, recording_id="00test", recording_tags_id=72, highlight_name="demo"))
+    assert view.json()["status"] == "passed"
+    assert request.call_args.args[1].endswith("/highlight-videos/10")
+    assert request.await_count == 7
+
+
+def test_wrong_panel_prevents_writes(client, monkeypatch):
+    request = mock_requests(monkeypatch, [])
+    assert client.post(URL, json=dict(PAYLOAD, extra_points=[])).json()["status"] == "failed"
+    assert request.await_count == 1 and request.call_args.args[0] == "GET"
+
+
 def test_linked_highlight(client, monkeypatch):
     request = mock_requests(monkeypatch, TAG, CREATE, TASK)
     assert client.post(URL, json=dict(PAYLOAD, allow_write=False)).status_code == 403

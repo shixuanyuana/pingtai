@@ -9,19 +9,45 @@ from fastapi.testclient import TestClient
 from app import main, smoke_reports
 
 
+def test_store_options_use_current_account(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "stores.db")
+    main.init_db()
+    token = AsyncMock(return_value={"token": "mock"})
+    monkeypatch.setattr(main, "ensure_token", token)
+    request = AsyncMock(side_effect=[
+        httpx.Response(200, json={"code": 200, "data": [
+            {"id": 301, "name": "十二公", "shop_name": "球馆", "disabled_device": True},
+            {"id": 302, "name": "二号场", "disabled": True}]}),
+        httpx.Response(200, json={"code": 403})])
+    monkeypatch.setattr(httpx.AsyncClient, "request", request)
+    client = TestClient(main.app)
+    path = "/api/scenarios/store-options?environment_id="
+    rows = client.get(path + "1").json()
+    assert rows[0] == dict(id=301, name="十二公", shop="球馆", disabled=False)
+    assert rows[1]["disabled"]
+    assert client.get(path + "2").status_code == 502
+    token.assert_awaited_with(2)
+    assert request.call_args.args == ("GET", main.get_environment(2)["base_url"].rstrip("/") + "/develop/stores-options")
+    client.close()
+
+
 def test_smoke_export_does_not_replay(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "test.db")
     main.init_db()
     client = TestClient(main.app)
     monkeypatch.setattr(main, "ensure_token", AsyncMock(return_value={"token": "private-value"}))
     request = AsyncMock(side_effect=[
+        httpx.Response(200, json={"code": 200}),
+        httpx.Response(200, json={"code": 200}),
         httpx.Response(200, json={"code": 200, "data": {"recording_id": "test123"}}),
+        httpx.Response(200, json={"code": 200}),
         httpx.Response(200, json={"code": 200, "data": ["private-value"]}),
         httpx.Response(400, json={"code": 400}),
     ])
     monkeypatch.setattr(httpx.AsyncClient, "request", request)
     payload = {"environment_id": 1, "allow_write": True, "variables": {
-        "recording_name": "private-value", "start_time": "10:00", "end_time": "10:30"}}
+        "recording_name": "private-value", "voucher_code": "mock",
+        "start_time": "2030-01-01 10:00:00", "end_time": "2030-01-01 10:30:00"}}
     for expected in ("passed", "failed"):
         result = client.post("/api/scenarios/create-recording/run", json=payload)
         assert result.json()["state"] == expected
@@ -45,9 +71,9 @@ def test_smoke_export_does_not_replay(tmp_path, monkeypatch):
     with zipfile.ZipFile(io.BytesIO(client.get(path + "/download?format=zip").content)) as archive:
         entries = [json.loads(archive.read(n)) for n in archive.namelist() if n.endswith("-result.json")]
         assert len(entries) == 2
-        assert sorted(len(e["steps"]) for e in entries) == [1, 2]
+        assert sorted(len(e["steps"]) for e in entries) == [1, 5]
         assert "private-value" not in str(entries)
-    assert request.await_count == 3
+    assert request.await_count == 6
     monkeypatch.setattr(smoke_reports.shutil, "which", lambda _: None)
     fallback = client.post("/api/smoke-reports", json=selection).json()
     assert "Allure CLI" in client.get(fallback["url"]).text
@@ -60,11 +86,12 @@ def test_live_continuation_updates_one_record(tmp_path, monkeypatch):
     main.init_db()
     monkeypatch.setattr(main, "ensure_token", AsyncMock(return_value={"token": "private-value"}))
     request = AsyncMock(side_effect=[httpx.Response(200, json={"code": 200, "data": data})
-                                     for data in ({"reservation_id": 1}, {"id": 2}, [])])
+                                     for data in ({"reservation_id": 1}, {"id": 1, "store_id": 116,
+                                         "auth_code": "private-value"}, {"id": 2}, [])])
     monkeypatch.setattr(httpx.AsyncClient, "request", request)
     client = TestClient(main.app)
     first = client.post("/api/scenarios/create-live/run", json={
-        "environment_id": 1, "allow_write": True, "variables": {"start_time": "10:00", "end_time": "11:00"}
+        "environment_id": 1, "allow_write": True, "variables": {"start_time": "10:00", "end_time": "11:00", "voucher_code": "mock"}
     }).json()
     assert first["state"] == "needs_input"
     url = "/api/smoke-reports?environment_id=1"
@@ -76,7 +103,15 @@ def test_live_continuation_updates_one_record(tmp_path, monkeypatch):
     assert final["state"] == "passed"
     runs = client.get(url).json()["runs"]
     assert len(runs) == 1 and runs[0]["id"] == paused["id"]
-    assert runs[0]["status"] == "passed" and len(runs[0]["request_response"]["步骤"]) == 3
+    assert runs[0]["status"] == "passed" and len(runs[0]["request_response"]["步骤"]) == 4
+    order, info, live, listing = request.await_args_list
+    assert order.kwargs["json"]["store_id"] == 116
+    assert order.kwargs["headers"]["Referer"].endswith("/reservation")
+    assert live.kwargs["headers"]["Referer"].endswith("/match")
+    assert info.kwargs["params"]["auth_code"] == live.kwargs["json"]["server_sn"]
+    assert live.kwargs["json"]["stream_type"] == "h1_cloud_server"
+    assert live.kwargs["json"]["start_time"] is None
+    assert listing.kwargs["params"] == {"page_num": 1, "page_size": 20}
     assert first["session_id"] not in str(runs) and "private-value" not in str(runs)
     client.close()
 
@@ -108,6 +143,33 @@ def test_delete_venue_records_cleanup_history(tmp_path, monkeypatch):
     assert all(run["status"] == "passed" for run in history[:2])
     assert request.await_count == 4
     client.close()
+
+
+def test_live_cleanup_checks_association_and_removal(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "cleanup.db")
+    main.init_db()
+    monkeypatch.setattr(main, "ensure_token", AsyncMock(return_value={"token": "mock"}))
+    with main.db() as conn:
+        base = conn.execute("SELECT base_url FROM environments WHERE id=1").fetchone()[0]
+    for linked, remaining, count in [(9, False, 2), (1, True, 4), (1, False, 5)]:
+        main.save_live_target({"environment_id": 1, "environment": {"base_url": base},
+                               "variables": {"created_reservation_id": 1, "matches_name": "demo"}}, 2)
+        data = [{"match_id": 2, "status": "已结束"},
+                {"total": 1, "result": [{"id": 2, "matches_status": "已结束", "live_reservation_id": linked}]},
+                "", {"total": int(remaining), "result": [{"id": 1}] if remaining else []},
+                {"total": 0, "result": []}]
+        request = AsyncMock(side_effect=[httpx.Response(200, json={"code": 200, "data": d}) for d in data])
+        monkeypatch.setattr(httpx.AsyncClient, "request", request)
+        client = TestClient(main.app)
+        payload = dict(environment_id=1, allow_write=True, version=main.get_live_target(1)["version"])
+        result = client.post("/api/scenarios/delete-live/run", json=payload).json()
+        assert result["status"] == ("passed" if count == 5 else "failed")
+        assert [call.args[0] for call in request.await_args_list] == ["POST", "GET", "DELETE", "GET", "GET"][:count]
+        if count > 2:
+            assert request.await_args_list[2].kwargs["json"] == {"ids": [1]}
+        assert client.post("/api/scenarios/delete-live/run", json=payload).status_code == 409
+        assert request.await_count == count
+        client.close()
 
 
 def test_device_summary_is_scoped_to_current_action():

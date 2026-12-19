@@ -1,4 +1,6 @@
 from pathlib import Path
+import calendar
+from datetime import datetime
 import hashlib, json, re, sqlite3, time, uuid
 from typing import Any
 
@@ -866,20 +868,19 @@ async def run_reservation_suite(environment_id: int = 1, authorization: str = ""
 
 
 CREATE_LIVE_FIELDS = [
-    {"name": "store_id", "label": "场地 ID", "required": False, "default": 300, "readonly": True, "hint": "此场景固定使用 300"},
+    {"name": "store_id", "label": "场地 ID", "required": True, "default": 116, "hint": "请核对当前环境场地"},
     {"name": "start_time", "label": "预约开始时间", "required": True, "hint": "格式：YYYY-MM-DD HH:mm:ss"},
     {"name": "end_time", "label": "预约结束时间", "required": True, "hint": "必须晚于开始时间"},
-    {"name": "voucher_code", "label": "凭证码", "required": False, "default": "VP2026110985535A6DG5ZCFF7FX", "hint": "当前场景按 voucher 凭证支付创建订单"},
-    {"name": "matches_name", "label": "直播名称", "required": False, "default": "", "hint": "可留空，系统会自动生成"},
-    {"name": "device_id", "label": "主相机 ID", "required": False, "hint": "可选；已配置时会随创建直播请求发送"},
+    {"name": "voucher_code", "label": "凭证码", "required": True, "default": "", "hint": "9022 留空读取本机创建直播.har，其他环境请填写"},
+    {"name": "matches_name", "label": "直播名称", "required": False, "default": "荣耀直播联谊赛", "hint": "可留空，系统会自动生成"},
 ]
 
 CREATE_RECORDING_FIELDS = [
     {"name": "recording_name", "label": "录像名称", "required": True, "hint": "创建录像所需名称"},
-    {"name": "store_id", "label": "场地 ID", "required": True, "default": 300, "hint": "创建录像所需场地 ID"},
+    {"name": "store_id", "label": "场地 ID", "required": True, "default": 301, "hint": "创建录像所需场地 ID"},
     {"name": "start_time", "label": "录像开始时间", "required": True, "hint": "格式：YYYY-MM-DD HH:mm:ss"},
     {"name": "end_time", "label": "录像结束时间", "required": True, "hint": "必须晚于开始时间"},
-    {"name": "voucher_code", "label": "凭证码", "required": True, "default": "VP2026110985535A6DG5ZCFF7FX", "hint": "payment_type=voucher 时必填"},
+    {"name": "voucher_code", "label": "凭证码", "required": True, "default": "", "hint": "留空仅使用同环境同场地录像 HAR 凭证"},
 ]
 
 
@@ -921,19 +922,43 @@ async def scenario_request(client: httpx.AsyncClient, method: str, url: str, hea
                 "error": str(exc), "duration_ms": round((time.perf_counter() - started) * 1000)}
 
 
+def captured_voucher(base, filename, endpoint, store_id):
+    if base not in ("https://z.megashot.cn:9022", "https://z.megashot.cn"):
+        return ""
+    try:
+        capture = Path.home() / "Desktop" / "业务逻辑" / filename
+        for entry in reversed(json.loads(capture.read_text(encoding="utf-8-sig"))["log"]["entries"]):
+            req = entry["request"]
+            if req["method"] == "POST" and req["url"] == base + endpoint:
+                body = json.loads(req["postData"]["text"])
+                if body.get("store_id") == store_id and body.get("payment_type") == "voucher":
+                    return body.get("voucher_code", "")
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return ""
+
+
 async def execute_create_live_scenario(session: dict[str, Any]) -> dict[str, Any]:
     variables, env = session["variables"], session["environment"]
+    variables["store_id"] = positive_id(variables.get("store_id"))
+    if not variables.get("voucher_code") and variables["store_id"] == 116:
+        variables["voucher_code"] = captured_voucher(env["base_url"].rstrip("/"), "创建直播.har", "/develop/reservation-orders", 116)
     missing = scenario_missing(variables, CREATE_LIVE_FIELDS)
     if missing:
         return scenario_result(session, "needs_input", missing=missing, message="请先填写场景必填参数")
     token = (await ensure_token(session["environment_id"]))["token"]
     headers = {**env.get("headers", {}), "Authorization": f"Bearer {token}"}
     base = env["base_url"].rstrip("/")
-    async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+    headers = {k: v for k, v in headers.items() if k.lower() not in
+               ("accept", "accept-language", "origin", "referer", "content-type")}
+    headers.update({"Accept": "application/json, text/plain, */*", "Accept-Language": "zh_CN", "Referer": base + "/match"})
+    post_headers = {**headers, "Origin": base, "Content-Type": "application/json"}
+    async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
         if session["next_step"] == 0:
-            result = await scenario_request(client, "POST", base + "/develop/reservation-orders", headers, body={
+            result = await scenario_request(client, "POST", base + "/develop/reservation-orders",
+                                            {**post_headers, "Referer": base + "/reservation"}, body={
                 "store_id": variables["store_id"], "start_time": variables["start_time"], "end_time": variables["end_time"],
-                "payment_type": "voucher", "voucher_code": variables["voucher_code"], "is_clound": 1,
+                "payment_type": "voucher", "voucher_code": variables["voucher_code"], "is_clound": 1, "is_overseas": False, "auto_clip_enable": 0,
                 "auto_device_config": 1, "auto_server_config": 1, "is_resolution": 0, "is_multiple": 0,
                 "is_data_analysis": 0, "is_director": 1, "obs_record_enable": 0,
             })
@@ -947,15 +972,29 @@ async def execute_create_live_scenario(session: dict[str, Any]) -> dict[str, Any
                 return scenario_result(session, "needs_input", missing=[{"name": "auth_code", "label": "预约授权码", "required": True,
                     "hint": "订单响应未返回授权码。完成支付后，从预约详情或授权码查询接口获取后填入。"}], message="预约订单已创建，等待授权码")
         if session["next_step"] == 1:
+            result = await scenario_request(client, "GET", base + "/develop/reservations/info", headers,
+                                            params={"auth_code": variables["auth_code"]})
+            result.update(name="核对预约详情", method="GET", path="/develop/reservations/info")
+            session["steps"].append(result)
+            info = read_json_path(result["json"], "data")
+            if (result["status"] != "passed" or not isinstance(info, dict)
+                    or positive_id(info.get("store_id")) != variables["store_id"] or not positive_id(info.get("id"))
+                    or (variables.get("created_reservation_id") and
+                        str(info["id"]) != str(variables["created_reservation_id"]))
+                    or not variables.get("auth_code") or info.get("auth_code") != variables["auth_code"]):
+                result["status"] = "failed"
+                return scenario_result(session, "failed", message="预约关联校验失败，未创建直播")
+            variables["created_reservation_id"] = info["id"]
             if not variables.get("matches_name"):
                 variables["matches_name"] = "自动创建直播 " + str(variables["start_time"])
-            body = {"matches_name": variables["matches_name"], "matches_type": "1", "server_sn": variables["auth_code"],
-                    "stream_type": "h1_server", "stream_tem": "aliyun", "start_time": variables["start_time"],
-                    "end_time": variables["end_time"], "streaming_protocol": "rtmp", "is_resolution": 0,
-                    "is_data_analysis": 0, "is_director": 1, "obs_record_enable": 0, "osd_enable": False,
+            body = {"matches_name": variables["matches_name"], "server_sn": variables["auth_code"],
+                    "stream_type": "h1_cloud_server", "stream_tem": "aliyun", "start_time": None,
+                    "end_time": None, "streaming_protocol": "rtmp", "osd_enable": False,
+                    "stream_config": {"stream_type_1": "aliyun", "stream_type_2": "aliyun"},
+                    "team_a_name": "A 队", "team_b_name": "B 队", "osd_template_type": "template4",
+                    "osd_timer_reverse": 0, "osd_content": None,
                     "osd_timer_enable": False, "osd_time": "00:00", "alpha": .85, "jitter_buffer_sec": 0}
-            if variables.get("device_id") not in (None, ""): body["device_id"] = variables["device_id"]
-            result = await scenario_request(client, "POST", base + "/develop/matches", headers, body=body)
+            result = await scenario_request(client, "POST", base + "/develop/matches", post_headers, body=body)
             result.update(name="创建直播", method="POST", path="/develop/matches", association="server_sn ← 创建预约订单.data.auth_code")
             session["steps"].append(result)
             if result["status"] != "passed": return scenario_result(session, "failed", message="创建直播失败")
@@ -963,7 +1002,7 @@ async def execute_create_live_scenario(session: dict[str, Any]) -> dict[str, Any
             session["next_step"] = 2
         if session["next_step"] == 2:
             result = await scenario_request(client, "GET", base + "/develop/matches", headers,
-                params={"page_num": 1, "page_size": 15, "matches_name": variables["matches_name"]})
+                params={"page_num": 1, "page_size": 20})
             result.update(name="查询直播列表", method="GET", path="/develop/matches")
             session["steps"].append(result)
             session["next_step"] = 3
@@ -972,16 +1011,49 @@ async def execute_create_live_scenario(session: dict[str, Any]) -> dict[str, Any
     return scenario_result(session, "passed", message="创建直播场景执行完成")
 
 
+def recording_headers(env, token):
+    base = env["base_url"].rstrip("/")
+    headers = {k: v for k, v in env.get("headers", {}).items() if k.lower() not in
+               ("authorization", "accept", "accept-language", "origin", "referer", "content-type")}
+    headers.update({"Authorization": f"Bearer {token}", "Accept": "application/json, text/plain, */*",
+                    "Accept-Language": "zh_CN", "Referer": base + "/recording"})
+    return headers, {**headers, "Origin": base, "Content-Type": "application/json"}
+
+
+VIDEO_PAGE = {"page_num": 1, "page_size": 20, "type": "video"}
+
+
 async def execute_create_recording_scenario(session: dict[str, Any]) -> dict[str, Any]:
     variables, env = session["variables"], session["environment"]
+    base = env["base_url"].rstrip("/")
+    if not variables.get("voucher_code") and str(variables.get("store_id")) == "301":
+        variables["voucher_code"] = captured_voucher(base, "创建录像场景.har", "/develop/recordings", 301)
     missing = scenario_missing(variables, CREATE_RECORDING_FIELDS)
     if missing:
         return scenario_result(session, "needs_input", missing=missing, message="请先填写创建录像必填参数")
+    try:
+        start, end = (datetime.strptime(variables[k], "%Y-%m-%d %H:%M:%S") for k in ("start_time", "end_time"))
+        if end <= start:
+            raise ValueError
+    except (ValueError, TypeError):
+        return scenario_result(session, "failed", message="请检查录像起止时间，结束时间必须晚于开始时间")
     token = (await ensure_token(session["environment_id"]))["token"]
-    headers = {**env.get("headers", {}), "Authorization": f"Bearer {token}"}
-    base = env["base_url"].rstrip("/")
-    async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
-        result = await scenario_request(client, "POST", base + "/develop/recordings", headers, body={
+    headers, post_headers = recording_headers(env, token)
+    async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+        preview = {k: variables[k] for k in ("store_id", "start_time", "end_time", "voucher_code")}
+        preview.update(bitrate="hd", data_analysis_enable=0, payment_type="voucher")
+        for name, path, params in [
+            ("按场地查询设备", "/develop/devices/by-store", {"store_id": variables["store_id"]}),
+            ("预览录像价格", "/develop/recordings/price-preview", preview),
+        ]:
+            check = await scenario_request(client, "GET", base + path, headers, params=params)
+            check.update(name=name, method="GET", path=path)
+            for key in ("response", "json", "error"):
+                check.pop(key, None)
+            session["steps"].append(check)
+            if check["status"] != "passed":
+                return scenario_result(session, "failed", message=name + "失败，未创建录像")
+        result = await scenario_request(client, "POST", base + "/develop/recordings", post_headers, body={
             "recording_name": variables["recording_name"], "viewable_groups": [], "sport_type": "1",
             "store_id": variables["store_id"], "bitrate": "hd", "data_analysis_enable": 0,
             "end_time": variables["end_time"], "is_test": 0, "payment_type": "voucher",
@@ -995,8 +1067,14 @@ async def execute_create_recording_scenario(session: dict[str, Any]) -> dict[str
         version = save_recording_target(session, recording_id)
         if recording_id:
             result["association"] = f"已关联录像 ID：{recording_id}"
-        result = await scenario_request(client, "GET", base + "/develop/recordings", headers,
-                                        params={"page_num": 1, "page_size": 20, "type": "video"})
+        last = calendar.monthrange(start.year, start.month)[1]
+        plan = await scenario_request(client, "GET", base + "/develop/recordings", headers,
+            params={"type": "plan", "start_time": start.date().replace(day=1).isoformat(),
+                    "end_time": start.date().replace(day=last).isoformat()})
+        plan.update(name="查询当月录像计划", method="GET", path="/develop/recordings")
+        plan.pop("response", None)
+        session["steps"].append(plan)
+        result = await scenario_request(client, "GET", base + "/develop/recordings", headers, params=VIDEO_PAGE)
         result.update(name="查询录像列表", method="GET", path="/develop/recordings?page_num=1&page_size=20&type=video",
                       association="查询参数固定为 page_num=1、page_size=20、type=video")
         session["steps"].append(result)
@@ -1017,13 +1095,38 @@ async def execute_create_recording_scenario(session: dict[str, Any]) -> dict[str
     SCENARIO_SESSIONS.pop(session["id"], None)
     if not recording_id:
         return scenario_result(session, "failed", message="录像已创建，未能唯一关联录像 ID。请核查录像列表，勿重复创建。")
+    if plan["status"] != "passed":
+        return scenario_result(session, "failed", message="录像已创建，月计划查询失败，请勿重复创建")
     return scenario_result(session, "passed", message=f"创建录像成功，已关联录像 ID：{recording_id}")
+
+
+@app.get("/api/scenarios/store-options")
+async def scenario_store_options(environment_id: int):
+    env = get_environment(environment_id)
+    base = env["base_url"].rstrip("/")
+    token = (await ensure_token(environment_id))["token"]
+    headers = {**env.get("headers", {}), "Authorization": f"Bearer {token}", "Accept-Language": "zh_CN"}
+    async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+        result = await scenario_request(client, "GET", base + "/develop/stores-options", headers)
+    if result["status"] != "passed":
+        raise HTTPException(502, f"查询场地失败，业务码 {result.get('business_code')}，请检查当前环境登录状态")
+    rows = result["json"].get("data")
+    if not isinstance(rows, list):
+        raise HTTPException(502, "场地列表格式异常")
+    options = []
+    for row in rows:
+        if not isinstance(row, dict) or not positive_id(row.get("id")) or not row.get("name"):
+            continue
+        options.append(dict(id=positive_id(row["id"]), name=row["name"], shop=row.get("shop_name") or "",
+                            disabled=row.get("disabled") in (True, 1, "1", "true")))
+    return options
 
 
 @app.get("/api/scenarios/create-live")
 def create_live_scenario_definition() -> dict[str, Any]:
     return {"name": "创建直播", "fields": CREATE_LIVE_FIELDS, "steps": [
         {"name": "创建预约订单", "method": "POST", "path": "/develop/reservation-orders"},
+        {"name": "核对预约详情", "method": "GET", "path": "/develop/reservations/info"},
         {"name": "创建直播", "method": "POST", "path": "/develop/matches", "association": "server_sn ← 创建预约订单.data.auth_code"},
         {"name": "查询直播列表", "method": "GET", "path": "/develop/matches"},
     ]}
@@ -1032,7 +1135,10 @@ def create_live_scenario_definition() -> dict[str, Any]:
 @app.get("/api/scenarios/create-recording")
 def create_recording_scenario_definition() -> dict[str, Any]:
     return {"name": "创建录像", "fields": CREATE_RECORDING_FIELDS, "steps": [
+        {"name": "按场地查询设备", "method": "GET", "path": "/develop/devices/by-store"},
+        {"name": "预览录像价格", "method": "GET", "path": "/develop/recordings/price-preview"},
         {"name": "创建录像", "method": "POST", "path": "/develop/recordings"},
+        {"name": "查询当月录像计划", "method": "GET", "path": "/develop/recordings?type=plan"},
         {"name": "查询录像列表", "method": "GET", "path": "/develop/recordings?page_num=1&page_size=20&type=video"},
     ]}
 
@@ -1057,7 +1163,7 @@ async def scenario_session(environment_id: int, variables: dict[str, Any], allow
 @app.post("/api/scenarios/create-live/run")
 @track_smoke("create-live")
 async def run_create_live_scenario(payload: ScenarioRunIn) -> dict[str, Any]:
-    session = await scenario_session(payload.environment_id, payload.variables, payload.allow_write, CREATE_LIVE_FIELDS, {"store_id": 300})
+    session = await scenario_session(payload.environment_id, payload.variables, payload.allow_write, CREATE_LIVE_FIELDS)
     return await execute_create_live_scenario(session)
 
 
@@ -1193,32 +1299,81 @@ async def delete_live_scenario(payload: CancelRecordingIn):
                                (payload.environment_id, payload.version)).rowcount
     if not changed:
         raise HTTPException(409, "该场景已执行或目标发生变化")
-    headers = {**env.get("headers", {}), "Authorization": f"Bearer {token}"}
     base = env["base_url"].rstrip("/")
+    headers = {k: v for k, v in env.get("headers", {}).items() if k.lower() not in
+               ("authorization", "accept", "accept-language", "origin", "referer", "content-type")}
+    headers.update({"Authorization": f"Bearer {token}", "Accept": "application/json, text/plain, */*",
+                    "Accept-Language": "zh_CN"})
+    mid, rid = target["match_id"], target["reservation_id"]
     steps = []
     async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
-        deletion = await scenario_request(client, "DELETE", base + "/develop/reservations", headers,
-                                          body={"ids": [target["reservation_id"]]})
-        parsed = deletion.pop("json", None)
-        deletion["status"] = "passed" if deletion["status"] == "passed" and isinstance(parsed, dict) and parsed.get("code") == 200 else "failed"
-        steps.append({**deletion, "name": "删除预约", "reservation_id": target["reservation_id"]})
-        if deletion["status"] == "passed":
-            ended = await scenario_request(client, "POST", base + f'/develop/matches-end/{target["match_id"]}', headers)
-            parsed = ended.pop("json", None)
-            valid = (isinstance(parsed, dict) and str(read_json_path(parsed, "data.match_id")) == str(target["match_id"])
-                     and read_json_path(parsed, "data.status") == "已结束")
-            ended["status"] = "passed" if ended["status"] == "passed" and valid else "failed"
-            steps.append({**ended, "name": "结束球局", "match_id": target["match_id"]})
-    passed = len(steps) == 2 and all(s["status"] == "passed" for s in steps)
+        async def send(name, method, path, page, body=None, number=1):
+            request_headers = {**headers, "Referer": base + page}
+            if method != "GET":
+                request_headers["Origin"] = base
+            if body is not None:
+                request_headers["Content-Type"] = "application/json"
+            result = await scenario_request(client, method, base + path, request_headers, body=body,
+                params={"page_num": number, "page_size": 20} if method == "GET" else None)
+            parsed = result.pop("json", None)
+            result.pop("response", None)
+            result.update(name=name, method=method, path=path)
+            steps.append(result)
+            return read_json_path(parsed, "data") if result["status"] == "passed" else None
+
+        async def lookup(live, label):
+            expected = mid if live else rid
+            seen = set()
+            for number in range(1, 101):
+                data = await send(label if number == 1 else f"{label} 第{number}页", "GET",
+                                  "/develop/matches" if live else "/develop/reservations",
+                                  "/match" if live else "/reservation", number=number)
+                rows = read_json_path(data, "result")
+                total = read_json_path(data, "total")
+                if not isinstance(rows, list) or type(total) is not int or total < 0:
+                    break
+                for row in rows:
+                    key = positive_id(read_json_path(row, "id"))
+                    if not key or key in seen:
+                        break
+                    seen.add(key)
+                    if key == expected:
+                        if live and row.get("matches_status") == "已结束" and positive_id(row.get("live_reservation_id")) == rid:
+                            return True
+                        steps[-1].update(status="failed", error="直播状态或预约关联不符" if live else "预约仍在列表中")
+                        return False
+                else:
+                    if not live and len(seen) == total:
+                        return True
+                    if rows and len(seen) < total:
+                        continue
+                break
+            steps[-1].update(status="failed", error="无法完整核对列表或未找到目标直播")
+            return False
+
+        ended = await send("结束直播", "POST", f"/develop/matches-end/{mid}", "/match")
+        if (positive_id(read_json_path(ended, "match_id")) != mid or read_json_path(ended, "status") != "已结束"):
+            steps[-1].update(status="failed", error="未确认目标直播已结束")
+        elif await lookup(True, "查询直播列表并核对预约"):
+            await send("删除预约", "DELETE", "/develop/reservations", "/reservation", {"ids": [rid]})
+            if steps[-1]["status"] == "passed" and await lookup(False, "查询预约列表"):
+                await lookup(False, "再次确认预约已移除")
+    passed = len(steps) >= 5 and all(s["status"] == "passed" for s in steps)
     with db() as conn:
         conn.execute("UPDATE live_targets SET status=? WHERE environment_id=? AND version=?",
                      ("deleted" if passed else "check_required", payload.environment_id, payload.version))
     return {"status": "passed" if passed else "failed", "steps": steps}
 
 
+class RecordingCancellation(CancelRecordingIn):
+    request_reason: str = "48156"
+
+
 @app.post("/api/scenarios/cancel-recording/run")
 @track_smoke("cancel-recording")
-async def cancel_recording_scenario(payload: CancelRecordingIn):
+async def cancel_recording_scenario(payload: RecordingCancellation):
+    if not payload.request_reason.strip():
+        raise HTTPException(422, "请填写取消原因")
     if not payload.allow_write:
         raise HTTPException(403, "请确认取消所显示的录像")
     with db() as conn:
@@ -1238,9 +1393,12 @@ async def cancel_recording_scenario(payload: CancelRecordingIn):
     if not changed:
         raise HTTPException(409, "该录像正在取消或目标已变化")
     path = f'/develop/recordings/cancel/{target["recording_id"]}'
+    headers, post_headers = recording_headers(env, token)
+    base = env["base_url"].rstrip("/")
     async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
-        result = await scenario_request(client, "POST", env["base_url"].rstrip("/") + path,
-            {**env.get("headers", {}), "Authorization": f"Bearer {token}"})
+        result = await scenario_request(client, "POST", base + path, post_headers,
+                                        body={"request_reason": payload.request_reason.strip()})
+    result.update(name="取消录像", method="POST", path=path)
     parsed = result.pop("json", None)
     data = read_json_path(parsed, "data")
     if (read_json_path(parsed, "code") != 200 or not isinstance(data, dict)
@@ -1252,10 +1410,25 @@ async def cancel_recording_scenario(payload: CancelRecordingIn):
     refund = read_json_path(parsed, "data.refund_apply.message")
     if isinstance(refund, str):
         result["refund_message"] = refund
+    steps = [result.copy()]
+    cancelled = result["status"] == "passed"
+    if cancelled:
+        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+            listing = await scenario_request(client, "GET", base + "/develop/recordings", headers, params=VIDEO_PAGE)
+        listing.update(name="复查录像列表", method="GET", path="/develop/recordings")
+        listing.pop("response", None)
+        rows = read_json_path(listing.pop("json", None), "data.data")
+        if not isinstance(rows, list) or any(
+            isinstance(row, dict) and str(row.get("recording_id")) == target["recording_id"]
+            and row.get("video_status") != "cancelled" for row in rows):
+            listing["status"] = "failed"
+        steps.append(listing)
+        if listing["status"] != "passed":
+            result.update(status="failed", error="取消已确认，但列表复查失败，请人工核对，勿重复取消")
     with db() as conn:
         conn.execute("UPDATE recording_targets SET status=? WHERE environment_id=? AND version=?",
-                     ("cancelled" if result["status"] == "passed" else "check_required", payload.environment_id, payload.version))
-    return {**result, "path": path, "recording_id": target["recording_id"]}
+                     ("cancelled" if cancelled else "check_required", payload.environment_id, payload.version))
+    return {**result, "steps": steps, "recording_id": target["recording_id"]}
 
 
 @app.post("/api/scenarios/create-live/continue")
