@@ -134,7 +134,9 @@ def run(database, report_id):
         generation_message = "未找到 Allure 命令行，ZIP 中已保留 allure-results，安装 Allure 后可重新生成。"
         if command:
             try:
-                generated = subprocess.run([command, "generate", str(allure_results), "--output", str(directory / "allure-report")],
+                config = Path(__file__).resolve().parent.parent / "allurerc.json"
+                generated = subprocess.run([command, "generate", str(allure_results), "--config", str(config),
+                                            "--output", str(directory / "allure-report")],
                                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
                                            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
                 generation_message = scrub(generated.stdout + generated.stderr)

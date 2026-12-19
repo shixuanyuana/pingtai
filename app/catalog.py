@@ -23,7 +23,8 @@ def template(doc):
     return (doc["name"], MODULE, doc["group"], doc["method"],
             PATH_VAR.sub(lambda m: "{{" + m[1] + "}}", doc["path"]),
             json.dumps(fields("headers")), json.dumps(fields("query")),
-            json.dumps(body, ensure_ascii=False) if body else "", "[]")
+            json.dumps(body, ensure_ascii=False) if body else "",
+            json.dumps([{"type": "json_code", "expected": 200}]))
 
 
 def index_cases(conn):
@@ -114,16 +115,11 @@ def execution_details(url, headers, params, body, response, status, secrets, che
         parsed = json.loads(response)
     except ValueError:
         parsed = response
-    checks.insert(0, {"type": "http_2xx", "actual": status, "passed": 200 <= status < 300})
     if isinstance(parsed, dict):
         if any(c["type"] == "json_code" for c in checks):
             for check in checks:
                 if check["type"] == "json_code":
                     check["actual"] = parsed.get("code", "未返回")
-        elif "code" in parsed:
-            code = parsed["code"]
-            checks.append({"type": "json_code", "expected": 200, "actual": code,
-                           "passed": code in (200, "200")})
         if isinstance(parsed.get("success"), bool):
             checks.append({"type": "success", "actual": parsed["success"], "passed": parsed["success"]})
 

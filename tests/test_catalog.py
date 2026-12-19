@@ -17,7 +17,7 @@ def test_live_match_contract(tmp_path, monkeypatch):
     cases = {c["name"]: c for c in main.list_cases(category="直播列表")}
     check = cases["校验服务器资源"]
     assert not all(main.assertion_passed(a, 200, '{"code":404}') for a in check["assertions"])
-    assert cases["查询直播详情"]["assertions"] == []
+    assert cases["查询直播详情"]["assertions"] == [{"type": "json_code", "expected": 200}]
     assert "{{server_sn}}" in check["body"]
     assert "{{auth_code}}" in cases["按预约授权码创建非公开云直播"]["body"]
     assert cases["添加直播-可用设备"]["params"] == {"status": 1}
@@ -32,12 +32,14 @@ def test_import_is_additive(tmp_path, monkeypatch):
         conn.execute("UPDATE cases SET assertions='[]' WHERE name='创建球馆'")
         conn.execute("""INSERT INTO cases(name,method,path,category)
                         VALUES('local','GET','/develop/tag-panels/{{panel_id}}','custom')""")
-        before = [tuple(r) for r in conn.execute("SELECT * FROM cases ORDER BY id")]
+        before = [{k: r[k] for k in r.keys() if k != "assertions"}
+                  for r in conn.execute("SELECT * FROM cases ORDER BY id")]
     main.init_db()
     with main.db() as conn:
         assert catalog.supplement(conn) == 0
-        assert [tuple(r) for r in conn.execute("SELECT * FROM cases WHERE module!=? ORDER BY id",
-                                               (catalog.MODULE,))] == before
+        assert [{k: r[k] for k in r.keys() if k != "assertions"}
+                for r in conn.execute("SELECT * FROM cases WHERE module!=? ORDER BY id",
+                                      (catalog.MODULE,))] == before
     with TestClient(main.app) as client:
         items = client.get("/api/catalog").json()
         assert len(items) == 415 and len({d["group"] for d in items}) == 49
@@ -123,3 +125,18 @@ def test_unified_directory(tmp_path, monkeypatch):
     assert any(c["name"] == "write" for c in main.list_cases(category="录像列表"))
     with main.db() as conn:
         assert conn.execute("SELECT count(*) FROM cases WHERE name='fallback'").fetchone()[0] == 1
+
+
+def test_cases_put_get_first_and_mark_super_admin(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "ordering.db")
+    main.init_db()
+    with main.db() as conn:
+        conn.execute("INSERT INTO cases(name,module,category,method,path) VALUES(?,?,?,?,?)",
+                     ("普通写入", main.MODULE, "排序", "POST", "/develop/sort/post"))
+        conn.execute("INSERT INTO cases(name,module,category,method,path) VALUES(?,?,?,?,?)",
+                     ("普通查询", main.MODULE, "排序", "GET", "/develop/sort/get"))
+        conn.execute("INSERT INTO cases(name,module,category,method,path) VALUES(?,?,?,?,?)",
+                     ("权限查询", main.MODULE, "排序", "GET", "/develop/permission-audit-logs"))
+    cases = main.list_cases(category="排序")
+    assert [case["method"] for case in cases] == ["GET", "GET", "POST"]
+    assert next(case for case in cases if case["name"] == "权限查询")["permission_label"] == "超管权限"

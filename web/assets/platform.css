@@ -822,6 +822,7 @@ code,.endpoint { font:13px/1.6 Consolas,monospace; color:#637691; overflow-wrap:
 #cases td:last-child { padding-right:20px }
 #cases td:nth-child(2) { color:#64758e; font-size:13px }
 .case-name { display:flex; align-items:center; gap:12px }
+.permission-badge { display:inline-block; margin-left:6px; padding:2px 7px; border-radius:999px; background:#fff0df; color:#a04d00; font-size:12px; font-weight:600; white-space:nowrap }
 .case-name>div { min-width:0 }
 .verb { font:bold 12px monospace; background:#eef3fe; color:#315ddd; text-align:center; border-radius:6px; padding:6px; min-width:62px }
 .verb[data-method=GET] { background:#e3f7f0; color:#078467 }

@@ -172,7 +172,7 @@
             <label>请求头 JSON<textarea id="caseHeaders">{}</textarea></label
             ><label>请求参数 JSON<textarea id="params">{}</textarea></label
             ><label>请求体 JSON 或文本<textarea id="body"></textarea></label>
-            <label>断言 JSON<textarea id="assertions">[{"type":"status","expected":200}]</textarea></label
+            <label>断言 JSON（响应体 code，默认 200）<textarea id="assertions">[{"type":"json_code","expected":200}]</textarea></label
             ><button id="caseSave" onclick="saveCase()">保存到所选目录</button
             ><button class="secondary" onclick="openApiWorkspace()">返回接口目录</button>
           </section>

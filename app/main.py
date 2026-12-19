@@ -93,6 +93,27 @@ def init_db() -> None:
         sync_templates(group, overwrite=False)
     with db() as conn:
         catalog.supplement(conn)
+        migrate_business_assertions(conn)
+
+
+def business_assertions(items):
+    """Require a business code, retaining explicit negative tests and content checks."""
+    checks = [dict(item) for item in items if item.get("type", "status") not in ("status", "http_2xx")]
+    if not any(item.get("type") == "json_code" for item in checks):
+        checks.insert(0, {"type": "json_code", "expected": 200})
+    return checks
+
+
+def migrate_business_assertions(conn):
+    changed = 0
+    for row in conn.execute("SELECT id,assertions FROM cases").fetchall():
+        old = json.loads(row["assertions"])
+        checks = business_assertions(old)
+        if old != checks:
+            conn.execute("UPDATE cases SET assertions=? WHERE id=?",
+                         (json.dumps(checks, ensure_ascii=False), row["id"]))
+            changed += 1
+    return changed
 
 
 def init_environments(conn: sqlite3.Connection) -> None:
@@ -431,13 +452,44 @@ def backend_catalog():
 @app.get("/api/cases")
 def list_cases(module: str | None = None, category: str | None = None) -> list[dict[str, Any]]:
     with db() as conn:
-        return [{**decode(row), "display_category": group}
+        result = [{**decode(row), "display_category": group,
+                   **permission_annotation(conn, row)}
                 for row, group in catalog.directory(conn)
                 if (not module or row["module"] == module) and (not category or group == category)]
+        return sorted(result, key=lambda item: (item["method"] not in ("GET", "HEAD", "OPTIONS"), -item["id"]))
+
+
+SUPER_ADMIN_PATHS = (
+    "/develop/materials",
+    "/develop/permission-audit-logs",
+    "/develop/storage-configuration",
+    "/develop/compute-dispatch-rules",
+    "/develop/compute-machine-rooms",
+)
+
+
+def permission_annotation(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    """Expose a review hint when an endpoint is documented or observed as super-admin-only."""
+    path = row["path"].rstrip("/")
+    static_match = any(path == prefix or path.startswith(prefix + "/") for prefix in SUPER_ADMIN_PATHS)
+    observed = False
+    for run in conn.execute("SELECT response_body FROM runs WHERE case_id=? ORDER BY id DESC LIMIT 5", (row["id"],)):
+        try:
+            body = json.loads(run["response_body"] or "{}")
+        except (TypeError, ValueError):
+            continue
+        message = " ".join(str(body.get(key, "")) for key in ("msg", "message", "error"))
+        if body.get("code") == 403 and re.search(r"权限|super[_ -]?admin|超级管理员|超管", message, re.I):
+            observed = True
+            break
+    if static_match or observed:
+        return {"requires_super_admin": True, "permission_label": "超管权限",
+                "permission_note": "需要 super_admin / 超级管理员账号"}
+    return {"requires_super_admin": False, "permission_label": "", "permission_note": ""}
 
 
 def t(name: str, method: str, path: str, params=None, body=None, contains=None) -> dict[str, Any]:
-    assertions = [{"type": "status", "expected": 200}]
+    assertions = [{"type": "json_code", "expected": 200}]
     if contains:
         assertions.append({"type": "contains", "expected": contains})
     return {"name": name, "method": method, "path": path, "params": params or {},
@@ -446,7 +498,6 @@ def t(name: str, method: str, path: str, params=None, body=None, contains=None) 
 
 def core_case(name, method, path, params=None, body=None, contains=None):
     case = t(name, method, path, params=params, body=body, contains=contains)
-    case["assertions"].append({"type": "json_code", "expected": 200})
     return case
 
 
@@ -561,13 +612,9 @@ def sync_templates(group: str, overwrite: bool = True) -> list[dict[str, Any]]:
             values = (item["method"], item["path"], "{}", json.dumps(item["params"], ensure_ascii=False),
                       item["body"], json.dumps(item["assertions"], ensure_ascii=False))
             if old and not overwrite:
-                # Upgrade only unchanged legacy checks, preserving edited cases.
-                checks = item["assertions"]
-                if (item["name"] in {"直接创建预约（无需支付）", "查询预约详情", "查询直播详情",
-                                     "获取场地直播选项", "校验服务器资源"} and old["method"] == item["method"]
-                        and old["path"] == item["path"] and checks[-1]["type"] == "json_code"
-                        and json.loads(old["assertions"]) == checks[:-1]):
-                    conn.execute("UPDATE cases SET assertions=? WHERE id=?", (values[-1], old["id"]))
+                checks = business_assertions(json.loads(old["assertions"]))
+                conn.execute("UPDATE cases SET assertions=? WHERE id=?",
+                             (json.dumps(checks, ensure_ascii=False), old["id"]))
                 continue
             if old:
                 conn.execute("UPDATE cases SET method=?,path=?,headers=?,params=?,body=?,assertions=? WHERE id=?",
@@ -597,7 +644,7 @@ def create_case(payload: CaseIn) -> dict[str, Any]:
         cur = conn.execute("INSERT INTO cases(name,module,category,method,path,headers,params,body,assertions) VALUES(?,?,?,?,?,?,?,?,?)", (
             payload.name, payload.module, payload.category, payload.method.upper(), payload.path,
             json.dumps(payload.headers, ensure_ascii=False), json.dumps(payload.params, ensure_ascii=False),
-            payload.body, json.dumps(payload.assertions, ensure_ascii=False)))
+            payload.body, json.dumps(business_assertions(payload.assertions), ensure_ascii=False)))
         return decode(conn.execute("SELECT * FROM cases WHERE id=?", (cur.lastrowid,)).fetchone())
 
 
@@ -609,18 +656,20 @@ def update_case(case_id: int, payload: CaseIn) -> dict[str, Any]:
         changed = conn.execute("""UPDATE cases SET name=?,module=?,category=?,method=?,path=?,headers=?,params=?,body=?,assertions=?
             WHERE id=?""", (payload.name, payload.module, payload.category, payload.method.upper(), payload.path,
                              json.dumps(payload.headers, ensure_ascii=False), json.dumps(payload.params, ensure_ascii=False),
-                             payload.body, json.dumps(payload.assertions, ensure_ascii=False), case_id)).rowcount
+                             payload.body, json.dumps(business_assertions(payload.assertions), ensure_ascii=False), case_id)).rowcount
         if not changed:
             raise HTTPException(404, "接口用例不存在")
         return decode(conn.execute("SELECT * FROM cases WHERE id=?", (case_id,)).fetchone())
 
 
 def assertion_passed(item: dict[str, Any], status: int, body: str) -> bool:
-    kind, expected = item.get("type", "status"), item.get("expected")
-    if kind == "status": return status == int(expected)
+    kind, expected = item.get("type", "json_code"), item.get("expected")
     if kind == "contains": return str(expected) in body
     if kind == "json_code":
-        try: return json.loads(body).get("code") == expected
+        try:
+            parsed = json.loads(body)
+            return (isinstance(parsed, dict) and "code" in parsed and expected is not None
+                    and type(parsed["code"]) is type(expected) and parsed["code"] == expected)
         except (ValueError, AttributeError): return False
     return False
 
@@ -735,7 +784,16 @@ async def run_case(case_id: int, environment_id: int = 1, allow_write: bool = Fa
             response_body = response.text
     except Exception as exc: error = str(exc)
     duration = round((time.perf_counter() - started) * 1000)
-    checks = [{**item, "passed": assertion_passed(item, status, response_body)} for item in case["assertions"]]
+    checks = [{**item, "passed": assertion_passed(item, status, response_body)}
+              for item in business_assertions(case["assertions"])]
+    try:
+        parsed_response = json.loads(response_body)
+    except ValueError:
+        parsed_response = None
+    for check in checks:
+        if check["type"] == "json_code":
+            check["actual"] = (parsed_response.get("code", "未返回")
+                               if isinstance(parsed_response, dict) else "非 JSON 对象响应")
     details = None
     secrets = [token, str(variables.get("voucher_code", "")), str(variables.get("auth_code") or "")]
     safe_body = redact(response_body, secrets)[:100000]
@@ -849,7 +907,7 @@ async def scenario_request(client: httpx.AsyncClient, method: str, url: str, hea
         try: parsed = response.json()
         except ValueError: parsed = None
         code = parsed.get("code") if isinstance(parsed, dict) else None
-        passed = 200 <= response.status_code < 300 and code in (None, 200)
+        passed = 200 <= response.status_code < 300 and type(code) is int and code == 200
         return {"status": "passed" if passed else "failed", "http_status": response.status_code,
                 "business_code": code if type(code) is int else None,
                 "response": redact(raw, [headers.get("Authorization", "")]), "json": parsed,

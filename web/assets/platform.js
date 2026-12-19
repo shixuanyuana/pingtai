@@ -600,7 +600,7 @@ function showCreatePage() {
   $("caseHeaders").value = "{}";
   $("params").value = "{}";
   $("body").value = "";
-  $("assertions").value = '[{"type":"status","expected":200}]';
+  $("assertions").value = '[{"type":"json_code","expected":200}]';
 }
 function editCase(id) {
   const item = allCases.find((c) => c.id === id);
@@ -1187,9 +1187,9 @@ function prettyBody(value) {
 function assertionText(a) {
   if (a.type === "http_2xx") return `HTTP 2xx · 实际 ${a.actual || "未收到响应"}`;
   if (a.type === "success") return `业务 success 应为 true · 实际 ${a.actual}`;
-  if (a.type === "status") return `状态码等于 ${a.expected}`;
+  if (a.type === "status") return `HTTP 状态码等于 ${a.expected}（历史检查，不代表业务成功）`;
   if (a.type === "contains") return `响应包含 ${a.expected}`;
-  if (a.type === "json_code") return `业务码应为 ${a.expected}` + ("actual" in a ? ` · 实际 ${a.actual}` : "");
+  if (a.type === "json_code") return `响应体 code 应为 ${a.expected}` + ("actual" in a ? ` · 实际 ${a.actual}` : "");
   return a.type || "未知断言";
 }
 function openResult(id) {

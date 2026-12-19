@@ -2,6 +2,10 @@
 
 本地运行的接口自动化管理平台。用例按照页面业务结构组织：
 
+顶部通过“接口测试”和“场景冒烟测试”切换工作区。接口测试集中维护单接口的请求头、参数、请求体和断言，提供新增、编辑、执行、运行记录和 pytest / Allure 接口报告。场景冒烟测试独立展示业务流程，点击场景后填写参数，按顺序执行上下游接口并查看场景结果。场景执行继续使用现有流程，登录、预约授权码传递和暂停续跑等操作可在场景页完成。当前 pytest / Allure 批量报告统计接口用例，场景结果展示在各自场景页面。
+
+页面右上角的执行环境与“账号与登录”由两个工作区共用。切换执行环境时，当前场景会重新加载对应环境的关联数据。
+
 ```text
 直播管理
 ├─ 直播预约（8 条内置用例）
@@ -47,6 +51,8 @@ py run.py
 报告执行独立的接口用例，不会自动串联创建接口返回的 ID。需要顺序关联数据的操作仍可使用现有场景功能。
 
 每次新运行会通过 `allure-pytest` 生成 Allure 结果，保存到 `data/reports/{报告ID}/allure-results/`。本机安装 Allure 命令行后会自动生成 `allure-report/`，可从报告页打开。Python 包通过 `py -m pip install -r requirements.txt` 安装，Allure 命令行可通过官方的 `npm install -g allure` 安装。生成日志保存在对应报告目录的 `allure-generation.txt`。
+
+Allure 报告默认使用中文，语言和报告标题由项目根目录的 `allurerc.json` 配置。手动重新生成时可执行 `allure generate data/reports/{报告ID}/allure-results --config allurerc.json --output data/reports/{报告ID}/allure-report`。
 
 报告页和历史列表提供“下载 HTML”和“下载 ZIP”。`data/reports/{报告ID}/report.html` 是可以直接双击打开的离线报告。`report.zip` 包含离线 HTML、脱敏明细 `results.json`、Allure 结果及附件、生成日志和已生成的 Allure 网页，下载后可发给研发定位问题。旧报告下载时会补生成离线 HTML 和 ZIP，Allure 结果从接入后的新运行开始生成。
 

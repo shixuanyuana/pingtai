@@ -1,0 +1,11 @@
+{
+  "name": "接口自动化测试报告",
+  "plugins": {
+    "awesome": {
+      "options": {
+        "reportName": "接口自动化测试报告",
+        "reportLanguage": "zh"
+      }
+    }
+  }
+}
