@@ -422,6 +422,7 @@ const businessScenarios = [
     flow: "选择本次创建设备记录 → 登录鉴权 → 删除对应设备",
     open: showDeviceDelete,
   },
+  ...ordinaryScenarios(),
 ];
 function setWorkspace(workspace) {
   currentWorkspace = workspace;
@@ -952,6 +953,7 @@ $("envKind").onchange = () => {
 
 async function environmentChanged() {
   const version = ++environmentVersion;
+  resetRecordingChoices();
   const env = environments.find((item) => String(item.id) === $("environmentId").value);
   if (!env) return;
   $("envName").value = env.name;
@@ -1118,7 +1120,7 @@ function parameterDefaults(c, variables) {
   }
   if (c.method === "POST" && c.path === "/develop/reservation-orders") {
     const time = reservationOrderDefaults();
-    values.store_id = variables.store_id ?? 301;
+    values.store_id = variables.store_id ?? "";
     values.start_time = time.start_time;
     values.end_time = time.end_time;
   }
@@ -1158,6 +1160,7 @@ function openParameters(caseId) {
     return `<label>${esc(label)}${mark}<input data-variable="${esc(key)}" value="${esc(values[key] ?? "")}"
       placeholder="${esc(hint)}" ${highlight && !optional ? 'required pattern=".*\\S.*"' : ""}></label>`;
   }).join("");
+  attachChoices($("parameterFields"), c.path);
   $("parameterEmpty").style.display = keys.length ? "none" : "block";
   $("parameterModal").classList.add("open");
 }
@@ -1343,6 +1346,8 @@ function showViewHighlight() {
   const values = saved || {recording_id:"261211ozqnah", highlight_id:101, video_id:509, recording_tags_id:505, highlight_name:"随便"};
   $("viewHighlightSource").textContent = env.name + (saved ? " · 已关联本机当前环境上次剪辑任务。可修改各 ID。" : " · HAR 示例，可按当前环境修改各 ID。");
   for (const input of $("viewHighlightForm").querySelectorAll("input")) input.value = values[input.name] ?? "";
+  resetRecordingChoices();
+  attachChoices($("viewHighlightForm"), "");
   $("viewHighlightResult").textContent = "";
 }
 
@@ -1384,6 +1389,8 @@ async function showHighlight(expectedId = null) {
   $("highlightResult").textContent = "场景仅检查任务下发，不等待视频处理完成。";
   const source = $("highlightSource");
   const field = form.elements.recording_id;
+  resetRecordingChoices();
+  attachChoices(form, "");
   let edited = false;
   field.oninput = () => {
     edited = true;
@@ -1406,6 +1413,7 @@ async function showHighlight(expectedId = null) {
       return;
     }
     field.value = target.recording_id;
+    field.dispatchEvent(new Event("change"));
     if (field.value !== "261211ozqnah") form.elements.existing_tag.value = "";
     form.elements.confirm_write.checked = false;
     source.textContent = `已关联「创建录像」的结果：${target.name}（ID ${target.recording_id}）。可改填其他录像 ID。`;

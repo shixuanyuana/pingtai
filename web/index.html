@@ -433,9 +433,9 @@
           <label
             >场地名称 *<input name="stores_name" value="自动场地" required maxlength="255" placeholder="填写子场地名称"
           /></label>
-          <label>球馆状态 *<input name="status" required type="number" step="1" value="1" /></label>
-          <label>场地状态 *<input name="stores_status" required type="number" step="1" value="1" /></label>
-          <label>场地类型 *<input name="stores_type" required value="11" /></label>
+          <label>球馆状态 *<select name="status" required><option value="1">开启</option><option value="2">关闭</option></select></label>
+          <label>场地状态 *<select name="stores_status" required><option value="1">开启</option><option value="2">关闭</option></select></label>
+          <label>场地人数制 *<select name="stores_type" required><option value="11">11 人制</option><option value="5">5 人制</option><option value="6">6 人制</option><option value="7">7 人制</option><option value="8">8 人制</option></select></label>
         </div>
         <details>
           <summary>可选参数</summary>
@@ -445,7 +445,7 @@
             /></label>
             <label>地址<input name="address" /></label
             ><label>联系电话<input name="phone" type="tel" /></label>
-            <label>场地业务类型<input name="field_type" value="1" /></label>
+            <label>运动类型<select name="field_type" required><option value="1">篮球</option><option value="2">足球</option><option value="4">排球</option><option value="3">其他</option></select></label>
           </div>
         </details>
         <label class="write-check"
@@ -490,6 +490,8 @@
     <script src="/assets/cases.js"></script>
     <script src="/assets/smoke-reports.js"></script>
     <script src="/assets/catalog.js"></script>
+    <script src="/assets/choices.js"></script>
+    <script src="/assets/ordinary.js"></script>
     <script src="/assets/platform.js"></script>
   </body>
 </html>

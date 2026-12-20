@@ -9,7 +9,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
-from app import catalog, highlight
+from app import catalog, highlight, ordinary
 from app.reports import register as register_reports
 from app.smoke_reports import register as register_smoke_reports
 
@@ -922,6 +922,9 @@ async def scenario_request(client: httpx.AsyncClient, method: str, url: str, hea
                 "error": str(exc), "duration_ms": round((time.perf_counter() - started) * 1000)}
 
 
+ordinary.register(app, track_smoke, get_environment, ensure_token, scenario_request)
+
+
 def captured_voucher(base, filename, endpoint, store_id):
     if base not in ("https://z.megashot.cn:9022", "https://z.megashot.cn"):
         return ""
@@ -1098,6 +1101,48 @@ async def execute_create_recording_scenario(session: dict[str, Any]) -> dict[str
     if plan["status"] != "passed":
         return scenario_result(session, "failed", message="录像已创建，月计划查询失败，请勿重复创建")
     return scenario_result(session, "passed", message=f"创建录像成功，已关联录像 ID：{recording_id}")
+
+
+@app.get("/api/parameter-options/{resource}")
+async def parameter_options(resource: str, environment_id: int):
+    sources = {
+        "shops": ("id", "name"),
+        "stores-options": ("id", "name"),
+        "devices": ("id", "device_name"),
+        "matches": ("id", "matches_name"),
+        "reservations": ("id", "store_name"),
+        "recordings": ("recording_id", "recording_name"),
+        "reservation-orders": ("order_no", "store_name"),
+        "recording-orders": ("order_no", "recording_name"),
+    }
+    if resource not in sources:
+        raise HTTPException(404, "未知选项")
+    env = get_environment(environment_id)
+    token = (await ensure_token(environment_id))["token"]
+    headers = {**env.get("headers", {}), "Authorization": f"Bearer {token}", "Accept-Language": "zh_CN"}
+    url = env["base_url"].rstrip("/") + "/develop/" + resource
+    params = {"page_size": 100, "pageSize": 100}
+    if resource == "recordings":
+        params.update(type="video", page_num=1)
+    async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+        result = await scenario_request(client, "GET", url, headers, params=params)
+    if result["status"] != "passed":
+        raise HTTPException(502, "查询失败，请检查登录状态")
+    data = result["json"].get("data")
+    if isinstance(data, dict):
+        data = data.get("result", data.get("data"))
+    if not isinstance(data, list):
+        raise HTTPException(502, "选项列表格式异常")
+    key, name = sources[resource]
+    options = []
+    for row in data:
+        if not isinstance(row, dict) or not row.get(key):
+            continue
+        parts = [row.get("shop_name"), row.get(name), row.get("start_time")]
+        options.append(dict(value=str(row[key]), label=" / ".join(str(p) for p in parts if p),
+                            shop=row.get("shop_id"), store=row.get("store_id") or row.get("stores_id"),
+                            disabled=row.get("disabled") in (True, "true", "1", 1)))
+    return options
 
 
 @app.get("/api/scenarios/store-options")

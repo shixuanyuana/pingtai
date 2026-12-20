@@ -13,7 +13,10 @@ from pydantic import BaseModel, Field
 
 from app.reports import connect, export_report, public_report, report_directory
 
+from app.ordinary import TITLES
+
 SCENARIOS = {
+    **TITLES,
     "create-highlight": "打点创建集锦",
     "view-highlight": "查看打点集锦",
     "create-live": "创建直播", "delete-live": "删除预约与直播",

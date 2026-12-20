@@ -97,6 +97,7 @@ function openDocInputs(c) {
       <input ${required?"required":""} autocomplete="off" type="${privateInput?"password":"text"}"
         data-key="${esc(key)}" data-kind="${esc(type)}" placeholder="${type==="JSON"?"完整 JSON 请求体":"请输入参数"}"></label>`;
   }).join("");
+  attachChoices($("parameterFields"), c.path);
   $("parameterEmpty").style.display = $("parameterFields").children.length ? "none" : "block";
   $("parameterModal").classList.add("open");
 }
