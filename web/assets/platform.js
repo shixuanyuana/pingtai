@@ -424,6 +424,19 @@ const businessScenarios = [
   },
   ...ordinaryScenarios(),
 ];
+const scenarioOrder = [
+  "scenarioNav", "deleteLiveNav", "recordingScenarioNav", "cancelRecordingNav",
+  "highlightNav", "delete-highlightNav", "viewHighlightNav",
+  "venueNav", "deleteVenueNav", "create-shopNav", "delete-shopNav",
+  "deviceCreateNav", "deviceDeleteNav", "create-serverNav", "delete-serverNav",
+  "create-groupNav", "delete-groupNav", "create-panelNav", "delete-panelNav",
+  "create-roleNav", "delete-roleNav", "create-userNav", "delete-userNav",
+  "page-queryNav", "visible-queryNav"
+];
+businessScenarios.sort((a, b) => scenarioOrder.indexOf(a.nav) - scenarioOrder.indexOf(b.nav));
+const scenarioMenu = $("scenarioNav").parentElement;
+for (const item of businessScenarios) scenarioMenu.append($(item.nav));
+
 function setWorkspace(workspace) {
   currentWorkspace = workspace;
   document

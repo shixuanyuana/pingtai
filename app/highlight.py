@@ -58,13 +58,18 @@ class HighlightIn(BaseModel):
     duration_end: int = Field(ge=0)
 
 
-def register(app, track, get_environment, ensure_token, scenario_request):
+from app import links
+
+
+def register(app, track, get_environment, ensure_token, scenario_request, db=None):
     @app.post("/api/scenarios/view-highlight/run")
     @track("view-highlight")
     async def view_highlight(payload: ViewHighlight):
         env = get_environment(payload.environment_id)
         base = env["base_url"].rstrip("/")
-        token = (await ensure_token(payload.environment_id))["token"]
+        auth = await ensure_token(payload.environment_id)
+        token = auth["token"]
+        owner = links.scope(payload.environment_id, env, auth) if db and auth.get("username") else None
         headers = {**env["headers"], "Authorization": f"Bearer {token}", "Accept-Language": "zh_CN"}
         steps = []
 
@@ -109,6 +114,8 @@ def register(app, track, get_environment, ensure_token, scenario_request):
                     or video.get("highlights_id") != hid or video.get("recording_tags_id") != tag
                     or str(video.get("recording_id")) != payload.recording_id):
                 return fail("视频与集锦、录像或打点不匹配")
+            if owner:
+                links.pending_clip(db, owner, payload.recording_id, tag, detail.get("highlights_name") or payload.highlight_name, hid)
             return dict(status="passed", message=f"关联核对通过，集锦 {hid}，视频 {vid}，打点 {tag}", steps=steps)
 
     @app.post("/api/scenarios/create-highlight/run")
@@ -122,7 +129,9 @@ def register(app, track, get_environment, ensure_token, scenario_request):
         base = env["base_url"].rstrip("/")
         if not base.startswith(("https://", "http://")):
             raise HTTPException(422, "请先配置当前环境的 Base URL")
-        token = (await ensure_token(payload.environment_id))["token"]
+        auth = await ensure_token(payload.environment_id)
+        token = auth["token"]
+        owner = links.scope(payload.environment_id, env, auth) if db and auth.get("username") else None
         headers = {**env["headers"], "Authorization": f"Bearer {token}"}
         steps, linked = [], {"recording_id": payload.recording_id}
         name = payload.highlight_name
@@ -190,6 +199,11 @@ def register(app, track, get_environment, ensure_token, scenario_request):
                         or str(task.get("recording_id")) != payload.recording_id):
                     return fail("任务、录像或打点数量未确认")
                 linked.update(task_id=task["task_id"], highlight_id=task.get("highlight_id"))
+                if owner:
+                    if linked["highlight_id"]:
+                        links.remember(db, owner, "delete-highlight", linked["highlight_id"], name)
+                    else:
+                        links.pending_clip(db, owner, payload.recording_id, linked["recording_tags_id"], name)
                 return dict(status="passed", message="任务已下发，处理完成后请查看打点集锦", steps=steps, linked=linked)
             tag = await send("录像打点", TAG_PATH, payload.model_dump(include=set(TAG_FIELDS)))
             if not tag or str(tag.get("recording_id")) != payload.recording_id:
@@ -206,6 +220,8 @@ def register(app, track, get_environment, ensure_token, scenario_request):
             if type(highlight_id) is not int or highlight_id <= 0:
                 return fail("创建集锦失败或未返回有效集锦 ID")
             linked["highlight_id"] = highlight_id
+            if owner:
+                links.remember(db, owner, "delete-highlight", highlight_id, name)
 
             task = await send("下发剪辑任务", CLIP_PATH, clip_body(
                 name, highlight_id, tag_id, start, end, payload.perspective_type))

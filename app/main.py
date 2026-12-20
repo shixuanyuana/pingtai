@@ -61,6 +61,8 @@ def init_db() -> None:
           token TEXT NOT NULL DEFAULT '', token_expires_at INTEGER NOT NULL DEFAULT 0,
           updated_at DATETIME DEFAULT CURRENT_TIMESTAMP);
         """)
+        if "uid" not in {row[1] for row in conn.execute("PRAGMA table_info(auth_profiles)")}:
+            conn.execute("ALTER TABLE auth_profiles ADD COLUMN uid INTEGER")
         env_cols = {row[1] for row in conn.execute("PRAGMA table_info(environments)")}
         if "variables" not in env_cols:
             conn.execute("ALTER TABLE environments ADD COLUMN variables TEXT NOT NULL DEFAULT '{}'")
@@ -392,15 +394,15 @@ async def login_with_hash(environment_id: int, username: str, password_hash: str
     expires_at = int(time.time()) + TOKEN_TTL_SECONDS
     with db() as conn:
         conn.execute(
-            """INSERT INTO auth_profiles(environment_id,username,password_hash,token,token_expires_at,updated_at)
-               VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)
+            """INSERT INTO auth_profiles(environment_id,username,password_hash,token,token_expires_at,uid,updated_at)
+               VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)
                ON CONFLICT(environment_id) DO UPDATE SET username=excluded.username,
                password_hash=excluded.password_hash,token=excluded.token,
-               token_expires_at=excluded.token_expires_at,updated_at=CURRENT_TIMESTAMP""",
-            (environment_id, username, password_hash, token, expires_at),
+               token_expires_at=excluded.token_expires_at,uid=excluded.uid,updated_at=CURRENT_TIMESTAMP""",
+            (environment_id, username, password_hash, token, expires_at, data.get("uid")),
         )
     return {"ok": True, "token": token, "masked_token": mask_token(token),
-            "username": username, "expires_at": expires_at, "auto_refresh": True}
+            "username": username, "uid": data.get("uid"), "expires_at": expires_at, "auto_refresh": True}
 
 
 @app.post("/api/auth/token")
@@ -417,7 +419,7 @@ async def ensure_token(environment_id: int, force: bool = False) -> dict[str, An
     item = dict(profile)
     if not force and item["token"] and item["token_expires_at"] > int(time.time()) + 60:
         return {"ok": True, "token": item["token"], "masked_token": mask_token(item["token"]),
-                "username": item["username"], "expires_at": item["token_expires_at"], "auto_refresh": True}
+                "username": item["username"], "uid": item.get("uid"), "expires_at": item["token_expires_at"], "auto_refresh": True}
     return await login_with_hash(environment_id, item["username"], item["password_hash"])
 
 
@@ -922,7 +924,7 @@ async def scenario_request(client: httpx.AsyncClient, method: str, url: str, hea
                 "error": str(exc), "duration_ms": round((time.perf_counter() - started) * 1000)}
 
 
-ordinary.register(app, track_smoke, get_environment, ensure_token, scenario_request)
+ordinary.register(app, track_smoke, get_environment, ensure_token, scenario_request, db)
 
 
 def captured_voucher(base, filename, endpoint, store_id):
@@ -1111,7 +1113,7 @@ async def parameter_options(resource: str, environment_id: int):
         "devices": ("id", "device_name"),
         "matches": ("id", "matches_name"),
         "reservations": ("id", "store_name"),
-        "recordings": ("recording_id", "recording_name"),
+        "recordings": ("id", "recording_name"),
         "reservation-orders": ("order_no", "store_name"),
         "recording-orders": ("order_no", "recording_name"),
     }
@@ -1136,6 +1138,8 @@ async def parameter_options(resource: str, environment_id: int):
     key, name = sources[resource]
     options = []
     for row in data:
+        if resource == "recordings" and isinstance(row, dict) and row.get("recording_id"):
+            row = dict(row, id=row["recording_id"])
         if not isinstance(row, dict) or not row.get(key):
             continue
         parts = [row.get("shop_name"), row.get(name), row.get("start_time")]
@@ -1212,7 +1216,7 @@ async def run_create_live_scenario(payload: ScenarioRunIn) -> dict[str, Any]:
     return await execute_create_live_scenario(session)
 
 
-highlight.register(app, track_smoke, get_environment, lambda env_id: ensure_token(env_id), scenario_request)
+highlight.register(app, track_smoke, get_environment, lambda env_id: ensure_token(env_id), scenario_request, db)
 
 
 from app.device_scenario import register as register_device_scenario
