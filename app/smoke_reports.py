@@ -2,11 +2,13 @@
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import time
 import uuid
 from functools import wraps
+from typing import Literal
 
 from fastapi import BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field
@@ -32,6 +34,11 @@ ALLURE = {"passed": "passed", "failed": "failed", "skipped": "skipped", "error":
 class Selection(BaseModel):
     environment_id: int
     run_ids: list[str] = Field(min_length=1, max_length=100)
+
+
+class HistoryRemoval(BaseModel):
+    environment_id: int
+    ids: list[str] = Field(min_length=1)
 
 
 def setup(conn):
@@ -186,6 +193,50 @@ def register(app, database_path, sessions):
             r["allure_available"] = (report_directory(database_path(), r["id"]) /
                                      "allure-report" / "index.html").is_file()
         return {"runs": runs, "reports": reports}
+
+    @app.get("/api/smoke-reports/history/{kind}")
+    def removal_options(kind: Literal["runs", "reports"], environment_id: int):
+        with connect(database_path()) as conn:
+            setup(conn)
+            if kind == "runs":
+                query = """SELECT id, started, json_extract(outcome,'$.name') AS name,
+                           json_extract(outcome,'$.status') AS status FROM smoke_runs
+                           WHERE environment_id=? ORDER BY started DESC"""
+            else:
+                query = """SELECT id, created_at AS started, category AS name, status
+                           FROM test_reports WHERE environment_id=? AND id LIKE 'smoke-%'
+                           AND status IN ('completed','failed','error') ORDER BY created_at DESC"""
+            return [dict(row) for row in conn.execute(query, (environment_id,))]
+
+    @app.delete("/api/smoke-reports/history/{kind}")
+    def remove_history(kind: Literal["runs", "reports"], payload: HistoryRemoval):
+        database = database_path()
+        directories = []
+        with connect(database) as conn:
+            setup(conn)
+            query = "DELETE FROM smoke_runs WHERE environment_id=? AND id=?"
+            if kind == "reports":
+                query = """DELETE FROM test_reports WHERE environment_id=? AND id=?
+                           AND status IN ('completed','failed','error')"""
+                for report_id in payload.ids:
+                    if not re.fullmatch(r"smoke-[0-9a-f]{32}", report_id):
+                        raise HTTPException(400, "无效的冒烟报告编号")
+                    path = report_directory(database, report_id)
+                    if path.resolve() != path:
+                        raise HTTPException(409, "报告目录异常，已停止删除")
+                    directories.append(path)
+            changed = conn.executemany(query, [(payload.environment_id, key) for key in payload.ids])
+            if changed.rowcount != len(payload.ids):
+                raise HTTPException(409, "所选记录已变化或不属于当前环境，请重新选择")
+        failed = 0
+        for directory in directories:
+            try:
+                if directory.exists():
+                    shutil.rmtree(directory)
+            except OSError:
+                logging.exception("Could not remove smoke report files")
+                failed += 1
+        return {"deleted": len(payload.ids), "file_errors": failed}
 
     @app.post("/api/smoke-reports")
     def create(payload: Selection, background: BackgroundTasks):

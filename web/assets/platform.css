@@ -958,3 +958,22 @@ code,.endpoint { font:13px/1.6 Consolas,monospace; color:#637691; overflow-wrap:
   .environment-select select { min-width:0; flex:1 }
   #accountNav { flex-shrink:0 }
 }
+
+#historyRemoval {
+  width: min(540px, 92vw);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 22px;
+  color: inherit;
+  box-shadow: 0 20px 60px #14254926;
+}
+#historyRemoval::backdrop { background: #14254955; }
+#historyRemoval label { display: flex; align-items: center; gap: 10px; margin: 0; cursor: pointer; }
+#historyRemoval input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent); }
+#removalList { max-height: 45vh; overflow: auto; overscroll-behavior: contain; margin: 14px 0; border: 1px solid var(--line); border-radius: 9px; }
+#removalList label, #removalList p { padding: 10px 12px; }
+#removalList label + label { border-top: 1px solid var(--line); }
+#removalList label:hover { background: #f5f8ff; }
+#removalList label:has(:checked) { background: #fff3f4; }
+#removalList small { display: block; margin-top: 3px; color: #64758e; }
+#historyRemoval .actions { justify-content: flex-end; }

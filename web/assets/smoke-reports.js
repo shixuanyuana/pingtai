@@ -107,3 +107,78 @@ async function exportSmokeReport() {
     updateSmokeSelection();
   }
 }
+
+async function openHistoryRemoval(kind) {
+  const env = $("environmentId");
+  const environment_id = Number(env.value);
+  const scope = env.selectedOptions[0].text;
+  const reports = kind === "reports";
+  const title = reports ? "历史报告" : "执行记录";
+  const hint = reports ? "同时删除对应的本地报告文件，保留执行记录和生成中的报告。" :
+    "仅删除本地执行记录，保留已生成的报告和业务数据。";
+  const url = "/api/smoke-reports/history/" + kind;
+  const dialog = $("historyRemoval");
+  const list = $("removalList");
+  const all = $("removalAll");
+  const submit = $("removalSubmit");
+  const cancel = $("removalCancel");
+  $("removalTitle").textContent = "删除" + title + " · " + scope;
+  $("removalHint").textContent = hint;
+  list.textContent = "正在加载…";
+  all.checked = all.indeterminate = cancel.disabled = false;
+  all.disabled = submit.disabled = true;
+  submit.textContent = "删除所选";
+  cancel.onclick = () => dialog.close();
+  const controller = new AbortController();
+  dialog.onclose = () => controller.abort();
+  dialog.oncancel = null;
+  dialog.showModal();
+  try {
+    const rows = await api(url + "?environment_id=" + environment_id, {signal: controller.signal});
+    if (!dialog.open || controller.signal.aborted) return;
+    list.innerHTML = rows.map(row => {
+      const status = smokeLabels[row.status] || (row.status === "completed" ? "已生成" : "失败");
+      return `<label><input type="checkbox" value="${esc(row.id)}"><span>${esc(row.name)}
+        <small>${new Date(row.started * 1000).toLocaleString()} · ${status}</small></span></label>`;
+    }).join("") || '<p class="muted">当前环境暂无可删除项</p>';
+    list.scrollTop = 0;
+    const boxes = Array.from(list.querySelectorAll("input"));
+    const selected = () => boxes.filter(box => box.checked).map(box => box.value);
+    function update() {
+      const count = selected().length;
+      all.indeterminate = count > 0 && count < boxes.length;
+      all.checked = count > 0 && count === boxes.length;
+      submit.disabled = !count;
+      submit.textContent = `删除所选（${count} / ${boxes.length}）`;
+    }
+    all.disabled = !boxes.length;
+    all.onchange = () => {
+      for (const box of boxes) box.checked = all.checked;
+      update();
+    };
+    list.onchange = update;
+    update();
+    submit.onclick = async () => {
+      const ids = selected();
+      if (!ids.length || !confirm(`确认删除「${scope}」的 ${ids.length} 条${title}？\n${hint}删除后无法恢复。`)) return;
+      dialog.oncancel = e => e.preventDefault();
+      cancel.disabled = submit.disabled = all.disabled = true;
+      for (const box of boxes) box.disabled = true;
+      submit.textContent = "正在删除…";
+      try {
+        const result = await api(url, {
+          method: "DELETE", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({environment_id, ids}),
+        });
+        dialog.close();
+        if (Number(env.value) === environment_id) await loadSmokeHistory(reports);
+        if (result.file_errors) alert(`已删除记录，但有 ${result.file_errors} 个报告目录未清理，请检查文件占用和权限。`);
+      } catch (error) {
+        dialog.close();
+        alert(error.message);
+      }
+    };
+  } catch (error) {
+    if (!controller.signal.aborted) list.textContent = error.message;
+  }
+}

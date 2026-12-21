@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>接口自动化平台</title>
-    <link rel="stylesheet" href="/assets/platform.css?v=20261221-23" />
+    <link rel="stylesheet" href="/assets/platform.css?v=20261221-24" />
   </head>
   <body>
     <header>
@@ -191,6 +191,7 @@
               <div class="smoke-toolbar">
                 <div><h2>执行记录</h2><p class="muted" id="smokeScope"></p></div>
                 <div class="actions">
+                  <button class="danger" onclick="openHistoryRemoval('runs')">删除记录</button>
                   <button class="secondary" onclick="loadSmokeHistory()">刷新</button>
                   <button id="exportSmoke" disabled onclick="exportSmokeReport()">生成 Allure 报告</button>
                 </div>
@@ -198,7 +199,23 @@
               <div id="smokeNotice" role="status"></div>
               <div id="smokeRuns"></div>
             </div>
-            <div class="card"><h2>历史报告</h2><div id="smokeHistory"></div></div>
+            <div class="card">
+              <div class="smoke-toolbar">
+                <h2>历史报告</h2>
+                <button class="danger" onclick="openHistoryRemoval('reports')">删除报告</button>
+              </div>
+              <div id="smokeHistory"></div>
+            </div>
+            <dialog id="historyRemoval" aria-labelledby="removalTitle">
+              <h2 id="removalTitle"></h2>
+              <p id="removalHint" class="muted"></p>
+              <label><input type="checkbox" id="removalAll">全选当前环境全部可删除项</label>
+              <div id="removalList"></div>
+              <div class="actions">
+                <button class="secondary" id="removalCancel">取消</button>
+                <button class="danger" id="removalSubmit" disabled>删除所选</button>
+              </div>
+            </dialog>
           </section>
           <section id="highlightCard" class="card scenario-only">
             <h2>打点创建集锦</h2>
@@ -488,7 +505,7 @@
       <div id="deviceDeleteResult" class="scenario-result" aria-live="polite"></div>
     </section>
     <script src="/assets/cases.js"></script>
-    <script src="/assets/smoke-reports.js"></script>
+    <script src="/assets/smoke-reports.js?v=20261221-24"></script>
     <script src="/assets/catalog.js"></script>
     <script src="/assets/choices.js"></script>
     <script src="/assets/ordinary.js?v=20261221-23"></script>

@@ -184,3 +184,46 @@ def test_device_summary_is_scoped_to_current_action():
         assert entry["status"] == expected
         assert entry["request_response"]["步骤"] == [{"name": steps[-1]["name"], "status": expected}]
         assert "private-value" not in str(entry)
+
+
+def test_history_removal_is_scoped_and_independent(tmp_path, monkeypatch):
+    db = tmp_path / "history.db"
+    monkeypatch.setattr(main, "DB_PATH", db)
+    main.init_db()
+    report, other, busy = ["smoke-" + char * 32 for char in "abc"]
+    with smoke_reports.connect(db) as conn:
+        smoke_reports.setup(conn)
+        conn.executemany("INSERT INTO smoke_runs VALUES(?,?,?,?)",
+                         [(str(i), 1 if i < 105 else 2, i, '{}') for i in range(106)])
+        conn.executemany("""INSERT INTO test_reports
+            (id,environment_id,status,created_at,environment_name,allow_write,cases)
+            VALUES(?,?,?,0,'test',0,'[]')""", [
+                (report, 1, "completed"), (other, 2, "completed"),
+                (busy, 1, "running"), ("normal", 1, "completed")])
+    folder = smoke_reports.report_directory(db, report)
+    folder.mkdir(parents=True)
+    (folder / "index.html").write_text("test")
+    client = TestClient(main.app)
+    url = "/api/smoke-reports/history/"
+
+    def remove(kind, ids):
+        return client.request("DELETE", url + kind, json={"environment_id": 1, "ids": ids})
+
+    assert remove("runs", []).status_code == 422
+    assert remove("runs", ["1", "105"]).status_code == 409
+    ids = [row["id"] for row in client.get(url + "runs?environment_id=1").json()]
+    assert len(ids) == 105
+    assert remove("runs", ids).json()["deleted"] == 105
+    assert folder.exists()
+    assert client.get(url + "runs?environment_id=2").json()[0]["id"] == "105"
+    assert [r["id"] for r in client.get(url + "reports?environment_id=1").json()] == [report]
+    assert remove("reports", [report, other]).status_code == 409
+    assert remove("reports", [busy]).status_code == 409
+    assert remove("reports", ["normal"]).status_code == 400
+    assert remove("reports", ["smoke-../unsafe"]).status_code == 400
+    assert folder.exists()
+    assert remove("reports", [report]).json() == {"deleted": 1, "file_errors": 0}
+    assert not folder.exists()
+    with smoke_reports.connect(db) as conn:
+        assert {row[0] for row in conn.execute("SELECT id FROM test_reports")} == {busy, other, "normal"}
+    client.close()
