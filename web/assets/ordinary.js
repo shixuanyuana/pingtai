@@ -141,8 +141,7 @@ function renderOrdinary(section, action, title, flow) {
       const result = await api("/api/scenarios/" + action + "/run", {
         method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)
       });
-      output.innerHTML = `<strong>${result.status === "passed" ? "通过" : result.status === "needs_input" ? "缺少数据" : "未通过"} · ${esc(result.message || title)}</strong>` +
-        result.steps.map(step => `<p>${step.status === "passed" ? "通过" : "失败"} · ${esc(step.name)} · HTTP ${step.http_status} · 业务码 ${step.business_code ?? "无"} · ${step.duration_ms} ms</p>`).join("");
+      showExecution(output, result, title);
     } catch (error) {
       output.textContent = error.message;
     } finally {

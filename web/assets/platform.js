@@ -47,10 +47,7 @@ async function createLinkedDevice() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    $("deviceCreateResult").textContent =
-      (result.status === "ready"
-        ? "设备已创建并提交场地关联，可进入删除设备场景。\n"
-        : "创建未确认成功，请检查结果。\n") + JSON.stringify(result, null, 2);
+    showExecution($("deviceCreateResult"), result, "创建设备并关联场地", `设备 ID：${result.device_id ?? "—"} · 场地 ID：${result.store_id}`);
   } catch (e) {
     $("deviceCreateResult").textContent = e.message;
   } finally {
@@ -76,10 +73,7 @@ async function showDeviceDelete() {
       ),
     );
     $("deviceDeleteRun").disabled = !ready.length;
-    $("deviceDeleteResult").textContent =
-      (ready.length ? "ID 来自创建响应，请选择要删除的记录。" : "没有待删除的本次设备记录") +
-      "\n" +
-      JSON.stringify(reports, null, 2);
+    $("deviceDeleteResult").innerHTML = (ready.length ? "请选择本次创建的设备。" : "没有待删除的本次设备记录") + scenarioDetails("设备记录", reports);
   } catch (e) {
     $("deviceDeleteResult").textContent = e.message;
   }
@@ -99,7 +93,7 @@ async function deleteCreatedDevice() {
         allow_write: true,
       }),
     });
-    $("deviceDeleteResult").textContent = JSON.stringify(result, null, 2);
+    showExecution($("deviceDeleteResult"), result, "删除设备", `设备 ID：${result.device_id}`);
   } catch (e) {
     $("deviceDeleteResult").textContent = e.message;
   }
@@ -142,25 +136,7 @@ async function runDeleteVenue() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ environment_id: target.environment_id, version: target.version }),
     });
-    $("deleteVenueResult").textContent =
-      (result.status === "passed" ? "场地和球馆已删除" : "未全部删除成功，请核查以下步骤。") +
-      "\n" +
-      result.steps
-        .map(
-          (s) =>
-            s.name +
-            " · " +
-            s.status +
-            " · HTTP " +
-            s.http_status +
-            "\n" +
-            s.path +
-            " ids=" +
-            JSON.stringify(s.ids) +
-            "\n" +
-            (s.response || s.error || ""),
-        )
-        .join("\n\n");
+    showExecution($("deleteVenueResult"), result, "删除场地和球馆");
   } catch (e) {
     $("deleteVenueResult").textContent = e.message;
   }
@@ -203,14 +179,7 @@ async function runVenueScenario(event) {
         city_id: cities.map(Number),
       }),
     });
-    $("venueResult").innerHTML =
-      `<strong>${esc(result.message)}</strong><p>球馆 ID：${esc(result.shop_id || "—")} · 场地 ID：${esc(result.store_id || "—")}</p>` +
-      result.steps
-        .map(
-          (s) =>
-            `<div class="scenario-run"><h3>${esc(s.name)} · ${esc(s.status)} · HTTP ${s.http_status}</h3><div>${esc(s.association || "")}</div><pre>${esc(s.response || s.error || "")}</pre></div>`,
-        )
-        .join("");
+    showExecution($("venueResult"), result, "添加球馆和场地", `球馆 ID：${result.shop_id ?? "—"} · 场地 ID：${result.store_id ?? "—"}`);
   } catch (e) {
     $("venueResult").textContent = "请求未完成，请先核查是否已创建球馆，再决定是否重试。" + e.message;
   } finally {
@@ -262,17 +231,7 @@ async function runDeleteLive() {
         allow_write: true,
       }),
     });
-    $("deleteLiveResult").textContent =
-      (result.status === "passed"
-        ? "直播已结束，预约已删除并复查"
-        : "执行未全部成功；后续步骤未执行或未确认成功，请核查") +
-      "\n" +
-      result.steps
-        .map(
-          (s) =>
-            s.name + " · " + s.status + " · HTTP " + s.http_status + " · 业务码 " + (s.business_code ?? "未返回") + "\n" + (s.response || s.error || ""),
-        )
-        .join("\n\n");
+    showExecution($("deleteLiveResult"), result, "结束直播并删除预约");
   } catch (e) {
     $("deleteLiveResult").textContent = e.message;
   }
@@ -327,14 +286,7 @@ async function runCancelRecording() {
       }),
     });
     if (target !== cancelRecordingTarget) return;
-    $("cancelRecordingResult").textContent =
-      (result.status === "passed" ? "取消成功，已复查列表" : "场景未通过，请核查业务状态") +
-      "\n" + result.steps.map(s => s.name + " · " + s.status + " · 业务码 " + (s.business_code ?? "未返回")).join("\n") +
-      "\n" +
-      result.path +
-      "\n" +
-      (result.refund_message ? "退款说明：" + result.refund_message + "\n" : "") +
-      [result.error, result.response].filter(Boolean).join("\n");
+    showExecution($("cancelRecordingResult"), result, "取消录像", [result.path, result.refund_message].filter(Boolean).join(" · "));
   } catch (e) {
     $("cancelRecordingResult").textContent = e.message;
   }
@@ -792,11 +744,61 @@ function recordingScenarioVariables() {
   });
   return variables;
 }
+function scenarioBadge(status) {
+  const passed = ["passed", "ready", "deleted"].includes(status);
+  const pending = ["needs_input", "skipped"].includes(status);
+  const tone = passed ? "success" : pending ? "pending" : "failure";
+  const text = passed ? "通过" : pending ? (status === "skipped" ? "已跳过" : "待补充") : "未通过";
+  return `<span class="step-badge ${tone}">${text}</span>`;
+}
+
+function scenarioDetails(label, value) {
+  if (value == null || value === "") return "";
+  let content = value;
+  if (typeof value === "string") {
+    try {
+      content = JSON.parse(value);
+    } catch {
+      // 长响应可能被截断，仍将中文转义序列还原为可读文本。
+      content = value.replace(/\\u([4-9a-f][0-9a-f]{3})/gi, (match, hex) => {
+        const code = parseInt(hex, 16);
+        return code >= 0x4e00 && code <= 0x9fff ? String.fromCharCode(code) : match;
+      });
+    }
+  }
+  const text = typeof content === "string" ? content : JSON.stringify(content, null, 2);
+  return `<details><summary>${label}</summary><pre>${esc(text)}</pre></details>`;
+}
+
+function scenarioStep(step, index) {
+  const meta = [
+    step.http_status ? "HTTP " + step.http_status : "无 HTTP 响应",
+    step.business_code != null && "业务码 " + step.business_code,
+    step.duration_ms != null && step.duration_ms + " ms",
+  ].filter(Boolean);
+  const route = [step.method, step.path, step.ids && "ids=" + JSON.stringify(step.ids)].filter(Boolean).join(" ");
+  return `<li class="execution-step">
+    <div class="execution-line"><b>${index + 1}. ${esc(step.name || "执行步骤")}</b>
+      ${scenarioBadge(step.status)}<span class="execution-meta">${esc(meta.join(" · "))}</span></div>
+    ${route ? `<div class="execution-meta">${esc(route)}</div>` : ""}
+    ${step.association ? `<div>关联：${esc(step.association)}</div>` : ""}
+    ${step.error ? `<div class="bad">${esc(step.error)}</div>` : ""}
+    ${scenarioDetails("请求参数", step.form ?? step.body)}
+    ${scenarioDetails("响应详情", step.response)}
+  </li>`;
+}
+
+function showExecution(output, result, title, note = "") {
+  output.className = "scenario-result";
+  output.innerHTML = `<div class="execution-line"><strong>${esc(result.message || title || "执行结果")}</strong>
+    ${scenarioBadge(result.state || result.status)}</div>
+    ${note ? `<div class="execution-note">${esc(note)}</div>` : ""}
+    ${result.error ? `<div class="bad">${esc(result.error)}</div>` : ""}
+    <ol class="execution-list">${(result.steps || []).map(scenarioStep).join("")}</ol>`;
+}
+
 function renderRecordingScenarioResult(result) {
-  $("recordingScenarioResult").className =
-    "scenario-result " + (result.state === "passed" ? "ok" : result.state === "failed" ? "bad" : "muted");
-  $("recordingScenarioResult").innerHTML =
-    `<strong>${esc(result.message || "场景已更新")}</strong>${result.steps.map((step, index) => `<div class="scenario-run"><h3>${index + 1}. ${esc(step.name)} · ${esc(step.status)} · HTTP ${step.http_status || "-"}</h3>${step.association ? `<div class="muted">${esc(step.association)}</div>` : ""}${step.error ? `<div class="bad">${esc(step.error)}</div>` : ""}<pre>${esc(step.response || "")}</pre></div>`).join("")}`;
+  showExecution($("recordingScenarioResult"), result, "创建录像");
 }
 async function runCreateRecordingScenario() {
   if (!selectedStore("recordingScenarioFields")) return;
@@ -851,10 +853,7 @@ function scenarioVariables() {
   return variables;
 }
 function renderScenarioResult(result) {
-  $("scenarioResult").className =
-    "scenario-result " + (result.state === "passed" ? "ok" : result.state === "failed" ? "bad" : "muted");
-  $("scenarioResult").innerHTML =
-    `<strong>${esc(result.message || "场景已更新")}</strong>${result.steps.map((step, index) => `<div class="scenario-run"><h3>${index + 1}. ${esc(step.name)} · ${esc(step.status)} · HTTP ${step.http_status || "-"}</h3>${step.association ? `<div class="muted">关联：${esc(step.association)}</div>` : ""}${step.error ? `<div class="bad">${esc(step.error)}</div>` : ""}<pre>${esc(step.response || "")}</pre></div>`).join("")}`;
+  showExecution($("scenarioResult"), result, "创建直播");
   if (result.state === "needs_input") {
     scenarioSessionId = result.session_id;
     renderScenario(result.missing);
@@ -1412,7 +1411,7 @@ async function runViewHighlight(event) {
   try {
     const result = await api("/api/scenarios/view-highlight/run", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
     if (body.environment_id !== Number($("environmentId").value)) return;
-    output.textContent = [result.message, ...result.steps.map(s => s.name + " · " + s.status + " · 业务码 " + s.business_code)].join("\n");
+    showExecution(output, result, "查看打点集锦");
   } catch (error) { output.textContent = error.message; }
 }
 
@@ -1528,12 +1527,9 @@ async function runHighlight(event) {
       if (!step) $(element).textContent = "未执行";
       else if (step.status !== "passed") $(element).textContent = step.error || "执行失败";
     }
-    output.className = "scenario-result " + (result.status === "passed" ? "ok" : "bad");
-    output.innerHTML = `<strong>${esc(result.message)}</strong>
-      <p>录像 ${esc(link.recording_id)} · 打点 ${esc(link.recording_tags_id ?? "—")} · 片段 ${esc(link.clip_start_time ?? "—")}–${esc(link.clip_end_time ?? "—")} 秒</p>
-      <p>集锦 ID：${esc(link.highlight_id ?? "—")} · 任务 ID：${esc(link.task_id ?? "—")}</p>` +
-      result.steps.map((s, i) => `<details><summary>${i+1}. ${esc(s.name)} · ${s.status === "passed" ? "通过" : "失败"} · HTTP ${esc(s.http_status)}</summary>
-        <code>${esc(s.method)} ${esc(s.path)}</code><pre>${esc(s.response || s.error)}</pre></details>`).join("");
+    showExecution(output, result, "打点创建集锦",
+      `录像 ${link.recording_id} · 打点 ${link.recording_tags_id ?? "—"} · 片段 ${link.clip_start_time ?? "—"}–${link.clip_end_time ?? "—"} 秒\n` +
+      `集锦 ID：${link.highlight_id ?? "—"} · 任务 ID：${link.task_id ?? "—"}`);
   } catch (error) {
     if (view === highlightView) output.textContent = error.message;
   } finally {

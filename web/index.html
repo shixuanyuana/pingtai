@@ -245,7 +245,7 @@
               </div>
               <button>查询并核对集锦视频</button>
             </form>
-            <pre id="viewHighlightResult"></pre>
+      <div id="viewHighlightResult" class="scenario-result" aria-live="polite"></div>
           </section>
           <section id="scenarioCard" class="card scenario-only">
             <div class="section-title">
@@ -411,7 +411,7 @@
       <label>取消原因<input id="cancelRecordingReason" value="48156" required></label>
       <button id="cancelRecordingRun" onclick="runCancelRecording()">取消这条录像</button>
       <button class="secondary" onclick="showAccountPage()">关闭</button>
-      <pre id="cancelRecordingResult" style="max-width: none; max-height: 350px"></pre>
+      <div id="cancelRecordingResult" class="scenario-result" aria-live="polite"></div>
     </section>
     <section id="deleteLiveDialog" class="card scenario-only">
       <h2>删除预约与直播</h2>
@@ -419,7 +419,7 @@
       <pre id="deleteLiveTarget" style="max-width: none"></pre>
       <button id="deleteLiveRun" onclick="runDeleteLive()">结束直播并删除预约</button>
       <button class="secondary" onclick="showAccountPage()">关闭</button>
-      <pre id="deleteLiveResult" style="max-width: none; max-height: 400px"></pre>
+      <div id="deleteLiveResult" class="scenario-result" aria-live="polite"></div>
     </section>
     <section id="venueCard" class="card scenario-only">
       <h2>添加球馆和场地场景</h2>
@@ -460,7 +460,7 @@
       <p>关联当前环境最近一次添加的球馆和子场地。先删除场地，成功后再删除球馆。</p>
       <pre id="deleteVenueTarget" style="max-width: none"></pre>
       <button id="deleteVenueRun" onclick="runDeleteVenue()" disabled>删除关联场地和球馆</button>
-      <pre id="deleteVenueResult" style="max-width: none; max-height: 450px" aria-live="polite"></pre>
+      <div id="deleteVenueResult" class="scenario-result" aria-live="polite"></div>
     </section>
     <section id="deviceCreateCard" class="card scenario-only">
       <h2>创建设备并关联场地</h2>
@@ -478,14 +478,14 @@
         </select></label
       >
       <button id="deviceCreateRun" disabled onclick="createLinkedDevice()">创建设备并关联</button>
-      <pre id="deviceCreateResult" style="max-width: none; max-height: 450px"></pre>
+      <div id="deviceCreateResult" class="scenario-result" aria-live="polite"></div>
     </section>
     <section id="deviceDeleteCard" class="card scenario-only">
       <h2>删除本次设备场景</h2>
       <p>选择设备创建记录，自动删除该记录返回的设备 ID。</p>
       <label>当前环境设备记录<select id="deviceDeleteRecords"></select></label>
       <button id="deviceDeleteRun" disabled onclick="deleteCreatedDevice()">删除该次创建的设备</button>
-      <pre id="deviceDeleteResult" style="max-width: none; max-height: 450px"></pre>
+      <div id="deviceDeleteResult" class="scenario-result" aria-live="polite"></div>
     </section>
     <script src="/assets/cases.js"></script>
     <script src="/assets/smoke-reports.js"></script>

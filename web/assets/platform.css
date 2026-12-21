@@ -316,17 +316,43 @@ summary {
   border: 1px solid #dce3ee;
   border-radius: 10px;
   background: #f5f7fb;
-}
-.scenario-run {
-  margin-top: 16px;
-}
-.scenario-run h3 {
-  margin: 0 0 7px;
+  color: #1c304a;
   font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
-.scenario-run pre {
-  max-width: none;
+.scenario-result:empty { display: none; }
+.execution-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.execution-note { margin-top: 6px; white-space: pre-line; }
+.execution-list { list-style: none; padding: 0; margin: 0; }
+.execution-step {
+  margin-top: 10px;
+  border: 1px solid #dce3ee;
+  background: white;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.execution-step > * + * { margin-top: 6px; }
+.execution-meta { color: #53657d; font-size: 13px; }
+.execution-line .execution-meta { margin-left: auto; font-variant-numeric: tabular-nums; }
+.step-badge { border-radius: 5px; padding: 1px 7px; font-size: 12px; font-weight: 600; }
+.step-badge.success { background: #e3f6ee; color: #086747; }
+.step-badge.failure { background: #ffebef; color: #b21a37; }
+.step-badge.pending { background: #fff2d7; color: #865000; }
+.scenario-result details summary { color: #3158ba; font-size: 13px; cursor: pointer; }
+.scenario-result details pre {
+  box-sizing: border-box;
   margin: 8px 0 0;
+  padding: 12px;
+  max-width: 100%;
+  max-height: 320px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f5f7fb;
+  border-radius: 6px;
+  color: #293954;
+  font: 13px/1.6 Consolas, monospace;
 }
 .write-check {
   display: flex;
