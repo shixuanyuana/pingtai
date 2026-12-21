@@ -1,0 +1,6 @@
+/home/
+*.war
+*.log
+/last.sha
+/report.html
+/summary.json
