@@ -43,8 +43,13 @@ function renderOrdinary(section, action, title, flow) {
   const deleting = action.startsWith("delete-");
   const cloud = action.endsWith("-server") ?
     '<label>服务器类型<select name="is_clound"><option value="1">云服务器</option><option value="0">本地服务器</option></select></label>' : "";
-  section.innerHTML = `<h2>${title}</h2><p class="account-note">${esc(env.name)} · ${esc(env.base_url)}</p>
-    <p>${flow}</p><form><div class="parameter-fields">${cloud}
+  section.innerHTML = `<form>
+    <div class="section-title">
+      <h2>${title}</h2>
+      ${deleting ? '<button type="button" class="secondary" name="refreshTargets">刷新列表</button>' : ""}
+    </div>
+    <p class="account-note">${esc(env.name)} · ${esc(env.base_url)}</p>
+    <p>${flow}</p><div class="parameter-fields">${cloud}
     ${creating && !server ? `<label>${user ? "用户名" : title.slice(2) + "名称"}<input name="resourceName" autocomplete="off" required></label>
       ${user ? `<label>初始密码<input type="password" autocomplete="new-password" name="password" required></label>
       <label>昵称<input name="nickname"></label><label>手机号<input name="phone" type="tel"></label>
@@ -58,7 +63,7 @@ function renderOrdinary(section, action, title, flow) {
       <label>场地<input name="store_id" type="number" min="1" required></label>
       <label>区域<select name="is_overseas"><option value="0">国内</option><option value="1">海外</option></select></label>
       <label>测试服务器<select name="is_test"><option value="0">否</option><option value="1">是</option></select></label>` : ""}
-    ${deleting ? '<label>本账号通过场景创建的记录（最近创建在前）<select required name="target"></select></label><button type="button" class="secondary">刷新列表</button>' : ""}
+    ${deleting ? '<label>本账号通过场景创建的记录（最近创建在前）<select required name="target"></select></label>' : ""}
     </div><button type="submit">开始${title}</button></form><div class="scenario-result" aria-live="polite"></div>`;
   const form = section.querySelector("form");
   const output = section.querySelector(".scenario-result");
@@ -82,9 +87,11 @@ function renderOrdinary(section, action, title, flow) {
     }).catch(error => { output.textContent = error.message; });
   }
   let version = 0;
-  async function loadTargets() {
+  async function loadTargets(previousVersion) {
     const request = ++version;
     const select = fields.target;
+    fields.refreshTargets.disabled = true;
+    fields.refreshTargets.textContent = "刷新中…";
     select.replaceChildren(new Option("正在查询…", ""));
     submit.disabled = true;
     try {
@@ -97,15 +104,22 @@ function renderOrdinary(section, action, title, flow) {
         option.dataset.version = row.version;
         select.add(option);
       }
-      if (rows.length) select.selectedIndex = 1;
+      if (previousVersion) {
+        select.selectedIndex = rows.findIndex(row => row.version === previousVersion) + 1;
+      } else if (rows.length) select.selectedIndex = 1;
       submit.disabled = !rows.length;
     } catch (error) {
       if (current() && request === version) select.replaceChildren(new Option(error.message, ""));
+    } finally {
+      if (request === version) {
+        fields.refreshTargets.disabled = false;
+        fields.refreshTargets.textContent = "刷新列表";
+      }
     }
   }
   if (deleting) {
-    form.querySelector('[type="button"]').onclick = loadTargets;
-    if (fields.is_clound) fields.is_clound.onchange = loadTargets;
+    fields.refreshTargets.onclick = () => loadTargets(fields.target.selectedOptions[0]?.dataset.version);
+    if (fields.is_clound) fields.is_clound.onchange = () => loadTargets();
     loadTargets();
   }
   form.onsubmit = async event => {

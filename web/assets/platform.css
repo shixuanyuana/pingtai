@@ -231,6 +231,26 @@ summary {
   align-items: center;
   justify-content: space-between;
 }
+.scenario-only .section-title:has(button.secondary) {
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.scenario-only .section-title:has(button.secondary) h2 {
+  margin: 0;
+}
+.scenario-only .section-title button.secondary {
+  flex: none;
+  min-width: 88px;
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.scenario-only .section-title button.secondary:hover:not(:disabled) {
+  color: #284bbc;
+  border-color: #b4c5f5;
+  background: #f1f5ff;
+}
 .category-info {
   color: #64758e;
   font-size: 12px;
