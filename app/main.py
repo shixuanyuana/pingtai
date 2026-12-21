@@ -874,7 +874,7 @@ CREATE_LIVE_FIELDS = [
     {"name": "store_id", "label": "场地 ID", "required": True, "default": 116, "hint": "请核对当前环境场地"},
     {"name": "start_time", "label": "预约开始时间", "required": True, "hint": "格式：YYYY-MM-DD HH:mm:ss"},
     {"name": "end_time", "label": "预约结束时间", "required": True, "hint": "必须晚于开始时间"},
-    {"name": "voucher_code", "label": "凭证码", "required": True, "default": "", "hint": "9022 留空读取本机创建直播.har，其他环境请填写"},
+    {"name": "voucher_code", "label": "凭证码", "required": True, "default": "", "hint": "留空自动查询当前账号的可用凭证"},
     {"name": "matches_name", "label": "直播名称", "required": False, "default": "荣耀直播联谊赛", "hint": "可留空，系统会自动生成"},
 ]
 
@@ -883,7 +883,7 @@ CREATE_RECORDING_FIELDS = [
     {"name": "store_id", "label": "场地 ID", "required": True, "default": 301, "hint": "创建录像所需场地 ID"},
     {"name": "start_time", "label": "录像开始时间", "required": True, "hint": "格式：YYYY-MM-DD HH:mm:ss"},
     {"name": "end_time", "label": "录像结束时间", "required": True, "hint": "必须晚于开始时间"},
-    {"name": "voucher_code", "label": "凭证码", "required": True, "default": "", "hint": "留空仅使用同环境同场地录像 HAR 凭证"},
+    {"name": "voucher_code", "label": "凭证码", "required": True, "default": "", "hint": "留空自动查询当前账号的可用凭证"},
 ]
 
 
@@ -929,27 +929,42 @@ async def scenario_request(client: httpx.AsyncClient, method: str, url: str, hea
 ordinary_choices, ordinary_targets = ordinary.register(app, track_smoke, get_environment, ensure_token, scenario_request, db)
 
 
-def captured_voucher(base, filename, endpoint, store_id):
-    if base not in ("https://z.megashot.cn:9022", "https://z.megashot.cn"):
-        return ""
-    try:
-        capture = Path.home() / "Desktop" / "业务逻辑" / filename
-        for entry in reversed(json.loads(capture.read_text(encoding="utf-8-sig"))["log"]["entries"]):
-            req = entry["request"]
-            if req["method"] == "POST" and req["url"] == base + endpoint:
-                body = json.loads(req["postData"]["text"])
-                if body.get("store_id") == store_id and body.get("payment_type") == "voucher":
-                    return body.get("voucher_code", "")
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return ""
+async def resolve_voucher(session, business):
+    values = session["variables"]
+    if str(values.get("voucher_code") or "").strip():
+        return None
+    env = session["environment"]
+    token = (await ensure_token(session["environment_id"]))["token"]
+    path = "/develop/payment-voucher-options/available"
+    headers = {**env.get("headers", {}), "Authorization": f"Bearer {token}", "Accept-Language": "zh_CN"}
+    async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+        result = await scenario_request(client, "GET", env["base_url"].rstrip("/") + path,
+                                        headers, params={"business_type": business})
+    data = read_json_path(result.get("json"), "data")
+    rows = data.get("vouchers") if isinstance(data, dict) else None
+    reason = "查询可用凭证失败"
+    if result["status"] == "passed" and isinstance(rows, list):
+        for row in rows:
+            if not isinstance(row, dict) or row.get("business_type", business) != business:
+                continue
+            code = row.get("voucher_code")
+            if (row.get("status", "enabled") == "enabled" and row.get("runtime_status", "available") == "available"
+                    and isinstance(code, str) and code.strip()):
+                values["voucher_code"] = code.strip()
+                return None
+        reason = "当前账号没有可用的直播凭证" if business == "reservation_orders" else "当前账号没有可用的录像凭证"
+    session["steps"].append(dict(name=reason, status="failed", method="GET", path=path,
+                                 http_status=result.get("http_status"), business_code=result.get("business_code"),
+                                 duration_ms=result.get("duration_ms", 0)))
+    return scenario_result(session, "failed", message=reason)
 
 
 async def execute_create_live_scenario(session: dict[str, Any]) -> dict[str, Any]:
     variables, env = session["variables"], session["environment"]
     variables["store_id"] = positive_id(variables.get("store_id"))
-    if not variables.get("voucher_code") and variables["store_id"] == 116:
-        variables["voucher_code"] = captured_voucher(env["base_url"].rstrip("/"), "创建直播.har", "/develop/reservation-orders", 116)
+    failure = await resolve_voucher(session, "reservation_orders")
+    if failure:
+        return failure
     missing = scenario_missing(variables, CREATE_LIVE_FIELDS)
     if missing:
         return scenario_result(session, "needs_input", missing=missing, message="请先填写场景必填参数")
@@ -1033,8 +1048,9 @@ VIDEO_PAGE = {"page_num": 1, "page_size": 20, "type": "video"}
 async def execute_create_recording_scenario(session: dict[str, Any]) -> dict[str, Any]:
     variables, env = session["variables"], session["environment"]
     base = env["base_url"].rstrip("/")
-    if not variables.get("voucher_code") and str(variables.get("store_id")) == "301":
-        variables["voucher_code"] = captured_voucher(base, "创建录像场景.har", "/develop/recordings", 301)
+    failure = await resolve_voucher(session, "recordings")
+    if failure:
+        return failure
     missing = scenario_missing(variables, CREATE_RECORDING_FIELDS)
     if missing:
         return scenario_result(session, "needs_input", missing=missing, message="请先填写创建录像必填参数")
@@ -1150,6 +1166,25 @@ async def parameter_options(resource: str, environment_id: int):
                             shop=row.get("shop_id"), store=row.get("store_id") or row.get("stores_id"),
                             disabled=row.get("disabled") in (True, "true", "1", 1)))
     return options
+
+
+@app.get("/api/scenarios/recording-panels/{recording_id}")
+async def recording_panels(recording_id: str, environment_id: int):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,254}", recording_id):
+        raise HTTPException(422, "录像编号无效")
+    env = get_environment(environment_id)
+    token = (await ensure_token(environment_id))["token"]
+    headers, _ = recording_headers(env, token)
+    url = env["base_url"].rstrip("/") + f"/develop/recordings/{recording_id}/tag-panels"
+    async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+        result = await scenario_request(client, "GET", url, headers)
+    rows = read_json_path(result.get("json"), "data")
+    if result["status"] != "passed" or not isinstance(rows, list):
+        raise HTTPException(502, "查询录像面板失败")
+    return [dict(id=p["recording_tag_panels_id"], name=p.get("tag_panels_name"),
+                 tags=[dict(id=t["tags_id"], name=t.get("tags_text"))
+                       for t in p.get("tags") or [] if t.get("tags_id")])
+            for p in rows if p.get("recording_tag_panels_id")]
 
 
 @app.get("/api/scenarios/store-options")
@@ -1500,4 +1535,5 @@ async def continue_create_live_scenario(payload: ScenarioContinueIn) -> dict[str
 from app import smoke_batch
 
 smoke_batch.register(app, track_smoke, lambda: DB_PATH, get_environment,
-                     lambda env_id: ensure_token(env_id), ordinary_choices, ordinary_targets, SCENARIO_SESSIONS)
+                     lambda env_id: ensure_token(env_id), ordinary_choices, ordinary_targets,
+                     SCENARIO_SESSIONS)

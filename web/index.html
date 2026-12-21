@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>接口自动化平台</title>
     <link rel="stylesheet" href="/assets/platform.css?v=20261221-24" />
-    <link rel="stylesheet" href="/assets/smoke-batch.css" />
+    <link rel="stylesheet" href="/assets/smoke-batch.css?v=20261221-2" />
   </head>
   <body>
     <header>
@@ -183,23 +183,27 @@
             <form id="batchForm" class="card">
               <div class="smoke-toolbar">
                 <div><h2>一键冒烟测试</h2><p class="muted" id="batchEnv"></p></div>
-                <button id="batchStart" type="submit">开始一键冒烟测试</button>
+                <div class="actions">
+                  <button type="button" class="secondary" onclick="openSmokeBatch()">刷新全部</button>
+                  <button id="batchStart" type="submit" disabled>开始一键冒烟测试</button>
+                </div>
               </div>
+              <p id="batchWarning" role="alert" hidden>正式环境会创建真实订单、资源和账号，可能扣费。请核对场地和凭证，执行结束后检查清理结果。</p>
               <p>先执行网页 GET 查询，再依次测试直播、录像、集锦、球馆与场地、设备、服务器、群组与面板、角色与用户。创建后按依赖顺序清理，最后生成本轮报告。</p>
               <div class="batch-fields">
-                <label>直播场地 ID<input name="live_store" type="number" min="1" value="116" required></label>
-                <label>直播凭证码<input name="live_code" type="password" autocomplete="off" placeholder="留空尝试读取本机 HAR"></label>
-                <label>录像场地 ID<input name="recording_store" type="number" min="1" value="301" required></label>
-                <label>录像凭证码<input name="recording_code" type="password" autocomplete="off" placeholder="留空尝试读取本机 HAR"></label>
+                <label>直播场地<select name="live_store" required></select></label>
+                <label>直播凭证码<input name="live_code" type="password" autocomplete="off" placeholder="留空自动查询可用凭证"></label>
+                <label>录像场地<select name="recording_store" required></select></label>
+                <label>录像凭证码<input name="recording_code" type="password" autocomplete="off" placeholder="留空自动查询可用凭证"></label>
               </div>
-              <p class="muted">直播和录像分别预约在执行时的 30 和 60 分钟后，各 20 分钟。请核对场地和凭证，缺少凭证时对应场景将跳过。</p>
+              <p class="muted">直播和录像分别预约在执行时的 30 和 60 分钟后，各 20 分钟。凭证留空时自动查询当前账号的可用凭证。</p>
               <div class="batch-fields">
-                <label>可剪辑的历史录像 ID<input name="recording_id" pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" maxlength="255" placeholder="留空跳过集锦流程"></label>
-                <label>录像标签面板 ID<input name="panel" type="number" min="1" value="220" required></label>
-                <label>标签 ID<input name="tag" type="number" min="1" value="261" required></label>
+                <label>历史录像<select name="recording_id"></select></label>
+                <label>录像标签面板<select name="panel"></select></label>
+                <label>标签<select name="tag"></select></label>
                 <label>打点位置（秒）<input name="second" type="number" min="0" value="14" required></label>
               </div>
-              <p class="muted">仅限测试环境。集锦会在指定录像上新增打点，向前、向后各截取 5 秒。删除集锦不会删除原录像，打点可能保留。</p>
+              <p class="muted">集锦会在指定录像上新增打点，向前、向后各截取 5 秒。删除集锦不会删除原录像，打点可能保留。</p>
             </form>
             <div class="card" id="batchResult" hidden>
               <div class="smoke-toolbar"><strong id="batchStatus" role="status"></strong>
@@ -325,7 +329,7 @@
             </div>
             <div class="account-note">
               按场地查询设备 → 预览录像价格 → 创建录像 → 查询月计划 → 查询录像列表。列表请求固定使用
-              <code>page_num=1</code>、<code>page_size=20</code>、<code>type=video</code>。凭证留空时仅使用环境和场地均匹配的本机录像 HAR。创建可能扣费。
+              <code>page_num=1</code>、<code>page_size=20</code>、<code>type=video</code>。凭证留空时自动查询当前账号的录像凭证。创建可能扣费。
             </div>
             <div class="scenario-flow" id="recordingScenarioFlow"></div>
             <div id="recordingScenarioFields" class="parameter-fields"></div>
@@ -542,6 +546,6 @@
     <script src="/assets/choices.js"></script>
     <script src="/assets/ordinary.js?v=20261221-23"></script>
     <script src="/assets/platform.js?v=20261221-23"></script>
-    <script src="/assets/smoke-batch.js"></script>
+    <script src="/assets/smoke-batch.js?v=20261221-2"></script>
   </body>
 </html>

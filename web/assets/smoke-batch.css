@@ -1,7 +1,11 @@
 #batchNav { color: #2452d4; font-weight: 600 }
 #batchForm { margin-bottom: 16px }
+#batchWarning { padding: 10px 14px; border: 1px solid #f6cc92; border-radius: 8px; background: #fff8eb; color: #8b460c; line-height: 1.6 }
+#batchStart:disabled { opacity: .6; cursor: not-allowed }
 .batch-fields { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)) }
-.batch-fields input { width:100%; margin-top:6px }
+.batch-fields label { min-width:0 }
+.batch-fields input, .batch-fields select { width:100%; margin-top:6px; text-overflow:ellipsis }
+.batch-fields select:disabled { background:#f5f7fb; color:#64748b }
 #batchProgress { width:100%; accent-color:#305be8; height:10px }
 #batchSteps > div { display:flex; align-items:center; flex-wrap:wrap; gap:12px; border-bottom:1px solid #e6ecf6; padding:12px 0 }
 #batchSteps b { color:#147350 }

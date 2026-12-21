@@ -1,5 +1,79 @@
 let batchTimer, batchVersion = 0;
 const batchForm = $("batchForm");
+let batchOptionsVersion = 0;
+
+function loadBatchOptions(env, keep) {
+  const version = ++batchOptionsVersion;
+  const current = () => version === batchOptionsVersion && String(env.id) === $("environmentId").value;
+  const {live_store: live, recording_store: video, recording_id: recording, panel, tag} = batchForm.elements;
+  const saved = keep ? Object.fromEntries(new FormData(batchForm)) : {};
+  const reset = (field, label) => field.replaceChildren(new Option(label, ""));
+  const add = (field, row) => {
+    const option = new Option((row.name || "未命名") + " · " + row.id + (row.disabled ? "（停用）" : ""), row.id);
+    option.disabled = !!row.disabled;
+    field.add(option);
+  };
+  function choose(field, preferred) {
+    const options = [...field.options].filter(o => o.value && !o.disabled);
+    field.value = options.find(o => o.value === String(preferred))?.value ||
+      (options.length === 1 ? options[0].value : "");
+  }
+  const query = "?environment_id=" + env.id;
+  const stores = [live, video];
+  stores.forEach(f => reset(f, "正在查询场地…"));
+  api("/api/scenarios/store-options" + query).then(rows => {
+    if (!current()) return;
+    for (const field of stores) {
+      reset(field, rows.some(r => !r.disabled) ? "请选择场地" : "当前账号暂无可用场地");
+      for (const row of rows) add(field, {...row, name:[row.shop, row.name].filter(Boolean).join(" / ")});
+      choose(field, saved[field.name] || (field === live ? 116 : 301));
+    }
+  }).catch(() => {
+    if (current()) stores.forEach(f => reset(f, "场地查询失败，请登录后刷新"));
+  });
+  let sequence = 0;
+  async function loadPanels(restore) {
+    const request = ++sequence;
+    const id = recording.value;
+    panel.required = tag.required = !!id;
+    panel.disabled = tag.disabled = !id;
+    panel.onchange = null;
+    reset(panel, id ? "正在查询面板…" : "请先选择历史录像");
+    reset(tag, "请先选择面板");
+    if (!id) return;
+    try {
+      const rows = await api("/api/scenarios/recording-panels/" + encodeURIComponent(id) + query);
+      if (!current() || request !== sequence) return;
+      reset(panel, rows.length ? "请选择面板" : "此录像暂无面板");
+      for (const row of rows) add(panel, row);
+      function showTags(preferred) {
+        const tags = rows.find(r => String(r.id) === panel.value)?.tags || [];
+        reset(tag, !panel.value ? "请先选择面板" : tags.length ? "请选择标签" : "此面板暂无标签");
+        for (const row of tags) add(tag, row);
+        choose(tag, preferred);
+      }
+      panel.onchange = () => showTags();
+      choose(panel, restore && saved.panel);
+      showTags(restore && saved.panel === panel.value && saved.tag);
+    } catch {
+      if (current() && request === sequence) reset(panel, "面板查询失败，请刷新");
+    }
+  }
+  reset(recording, "正在查询录像…");
+  recording.onchange = () => loadPanels(false);
+  loadPanels(false);
+  api("/api/parameter-options/recordings" + query).then(rows => {
+    if (!current()) return;
+    reset(recording, "不选择，跳过集锦");
+    for (const row of rows) add(recording, {id:row.value, name:row.label, disabled:row.disabled});
+    if (saved.recording_id && rows.some(r => !r.disabled && String(r.value) === saved.recording_id)) {
+      recording.value = saved.recording_id;
+      loadPanels(true);
+    }
+  }).catch(() => {
+    if (current()) reset(recording, "录像查询失败，跳过集锦");
+  });
+}
 
 function openSmokeBatch() {
   setWorkspace("smoke");
@@ -7,11 +81,16 @@ function openSmokeBatch() {
   $("workspaceTitle").textContent = "场景冒烟测试 / 一键冒烟测试";
   const env = environments.find(e => String(e.id) === $("environmentId").value);
   if (!env) return;
-  if (batchForm.dataset.env !== String(env.id)) batchForm.reset();
-  batchForm.dataset.env = env.id;
-  $("batchEnv").textContent = env.name + " · " + env.base_url + (env.kind === "test" ? "" : " · 仅限测试环境");
+  const scope = JSON.stringify([env.id, env.kind, env.base_url]);
+  const keep = batchForm.dataset.scope === scope;
+  if (!keep) batchForm.reset();
+  loadBatchOptions(env, keep);
+  batchForm.dataset.scope = scope;
+  $("batchWarning").hidden = env.kind !== "prod";
+  $("batchEnv").textContent = (env.kind === "prod" ? "正式环境" : "测试环境") + " · " + env.name + " · " + env.base_url;
   $("batchResult").hidden = true;
   $("batchStart").disabled = true;
+  $("batchStart").textContent = "正在读取状态…";
   clearTimeout(batchTimer);
   pollSmokeBatch(env, ++batchVersion);
 }
@@ -21,8 +100,9 @@ async function pollSmokeBatch(env, version) {
     const job = await api("/api/smoke-batches/" + env.id);
     if (version !== batchVersion) return;
     const running = job.status === "running";
-    $("batchStart").disabled = running || env.kind !== "test";
-    $("batchStart").textContent = running ? "执行中…" : "开始一键冒烟测试";
+    $("batchStart").disabled = running || !["test", "prod"].includes(env.kind);
+    $("batchStart").textContent = running ? "执行中…" :
+      env.kind === "prod" ? "开始正式环境冒烟测试" : "开始一键冒烟测试";
     $("batchResult").hidden = job.status === "idle";
     if (job.status === "idle") return;
     const labels = {passed:"通过",failed:"失败",skipped:"跳过",error:"异常"};
@@ -30,7 +110,9 @@ async function pollSmokeBatch(env, version) {
       label + " " + job.steps.filter(s => s.status === key).length).join(" · ");
     $("batchProgress").max = job.total;
     $("batchProgress").value = job.steps.length;
-    $("batchStatus").textContent = job.error || ((running ? job.current : "执行结束") +
+    const finished = job.status === "completed";
+    $("batchStatus").textContent = job.error || ((running ? "正在执行：" + job.current :
+      finished ? "一键冒烟测试已完成" : "一键冒烟测试已结束") +
       "　" + job.steps.length + "/" + job.total + "　" + counts);
     $("batchReport").hidden = !job.url;
     if (job.url) $("batchReport").href = job.url;
@@ -40,7 +122,14 @@ async function pollSmokeBatch(env, version) {
       '</span><small>' + s.duration_ms + ' ms</small></div>').join("");
     if (running) batchTimer = setTimeout(() => pollSmokeBatch(env, version), 1500);
   } catch (err) {
-    if (version === batchVersion) $("batchEnv").textContent = err.message + "，请重新打开一键冒烟测试查看进度";
+    if (version !== batchVersion) return;
+    $("batchResult").hidden = false;
+    $("batchStatus").textContent = "无法读取一键冒烟测试状态";
+    $("batchSteps").innerHTML = '<div><b class="error">异常</b><span>' +
+      esc(err.message) + '。请重启平台服务后重新打开此页面。</span></div>';
+    $("batchReport").hidden = true;
+    $("batchStart").disabled = true;
+    $("batchStart").textContent = "状态未知，请重新打开";
   }
 }
 
@@ -53,17 +142,32 @@ $("environmentId").addEventListener("change", () => {
 batchForm.onsubmit = async event => {
   event.preventDefault();
   const env = environments.find(e => String(e.id) === $("environmentId").value);
-  if (!env || String(env.id) !== batchForm.dataset.env || $("batchStart").disabled) return;
+  if (!env || $("batchStart").disabled) return;
+  if (batchForm.dataset.scope !== JSON.stringify([env.id, env.kind, env.base_url])) {
+    openSmokeBatch();
+    return;
+  }
   const data = Object.fromEntries(new FormData(batchForm));
-  const clip = data.recording_id ? "将对录像 " + data.recording_id + " 打点。" : "未指定历史录像，将跳过集锦。";
-  if (!confirm(env.name + " · " + env.base_url + "\n将使用凭证预约直播和录像，创建测试资源及账号，并尝试清理本轮数据。失败时可能需要手动清理。\n" + clip + "\n确认执行？")) return;
+  const selected = key => batchForm.elements[key].selectedOptions[0].text;
+  const clip = data.recording_id ? "将对录像 " + selected("recording_id") + " 打点。" : "未指定历史录像，将跳过集锦。";
+  const label = env.kind === "prod" ? "正式环境（可能产生真实扣费）" : "测试环境";
+  if (!confirm(label + " · " + env.name + " · " + env.base_url +
+      "\n直播场地 " + selected("live_store") + "，录像场地 " + selected("recording_store") +
+      "。凭证留空时自动查询当前账号对应业务的可用凭证。\n将预约直播和录像，创建资源及账号，并尝试清理本轮数据。失败时可能需要手动清理。\n" +
+      clip + "\n确认执行？")) return;
   const version = ++batchVersion;
   $("batchStart").disabled = true;
+  $("batchStart").textContent = "正在提交…";
+  $("batchResult").hidden = false;
+  $("batchStatus").textContent = "已提交，正在启动一键冒烟测试…";
+  $("batchProgress").removeAttribute("value");
+  $("batchSteps").innerHTML = '<div><b>准备中</b><span>正在连接当前环境并创建执行任务，请稍候…</span></div>';
+  $("batchReport").hidden = true;
+  $("batchResult").scrollIntoView({block:"nearest"});
   try {
     await api("/api/smoke-batches", {method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({...data, environment_id:env.id, base_url:env.base_url, allow_write:true})});
+      body:JSON.stringify({...data, environment_id:env.id, base_url:env.base_url, confirmed_kind:env.kind, allow_write:true})});
     if (version === batchVersion) {
-      $("batchResult").hidden = false;
       $("batchStatus").textContent = "已开始执行…";
       $("batchSteps").replaceChildren();
       $("batchReport").hidden = true;

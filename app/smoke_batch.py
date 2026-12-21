@@ -5,7 +5,7 @@ import secrets
 import time
 import uuid
 from datetime import datetime, timedelta
-from typing import get_type_hints
+from typing import Literal, get_type_hints
 
 from fastapi import BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field
@@ -16,6 +16,7 @@ from app import smoke_reports as reports
 class Batch(BaseModel):
     environment_id: int
     base_url: str
+    confirmed_kind: Literal["test", "prod"] = "test"
     allow_write: bool = False
     live_store: int = Field(116, gt=0)
     recording_store: int = Field(301, gt=0)
@@ -58,8 +59,10 @@ async def parameters(key, cfg, results, suffix, choices, targets):
     if key in ("create-live", "create-recording"):
         live = key == "create-live"
         start = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=30 if live else 60)
-        values = dict(store_id=cfg.live_store if live else cfg.recording_store,
-                      voucher_code=cfg.live_code if live else cfg.recording_code,
+        store_id = cfg.live_store if live else cfg.recording_store
+        voucher_code = cfg.live_code if live else cfg.recording_code
+        values = dict(store_id=store_id,
+                      voucher_code=voucher_code,
                       start_time=str(start), end_time=str(start + timedelta(minutes=20)))
         values["matches_name" if live else "recording_name"] = "冒烟" + suffix
         return dict(variables=values)
@@ -120,17 +123,25 @@ def register(app, track, database, environment, login, choices, targets, session
         results, ids = {}, []
         env = cfg.environment_id
         suffix = secrets.token_hex(4)
+
+        async def check_context():
+            current = environment(env)
+            if (current["base_url"] != cfg.base_url or current["kind"] != cfg.confirmed_kind
+                    or (await login(env))["username"] != account):
+                raise Skip("环境或账号已变化，请核查已创建的资源")
+
         try:
             for key in PLAN:
                 job["current"] = reports.SCENARIOS[key]
                 started = time.time()
                 error, result = "", {}
                 try:
-                    current = environment(env)
-                    if (current["base_url"] != cfg.base_url or current["kind"] != "test"
-                            or (await login(env))["username"] != account):
-                        raise Skip("环境或账号已变化，请核查已创建的资源")
+                    await check_context()
                     args = await parameters(key, cfg, results, suffix, choices, targets)
+                    if key in ("create-role", "delete-server", "delete-group", "delete-panel",
+                               "delete-role", "delete-user", "delete-highlight"):
+                        # These parameter lookups await remote choices or cleanup targets.
+                        await check_context()
                     handler = track.handlers[key]
                     model = get_type_hints(handler)["payload"]
                     payload = model(environment_id=env, allow_write=True, **args)
@@ -146,6 +157,7 @@ def register(app, track, database, environment, login, choices, targets, session
                             if result["status"] == "passed":
                                 break
                             await asyncio.sleep(delay)
+                            await check_context()
                             result = await handler(payload)
                 except Skip as exc:
                     result, error = {"state": "needs_input"}, str(exc)
@@ -182,8 +194,8 @@ def register(app, track, database, environment, login, choices, targets, session
     @app.post("/api/smoke-batches", status_code=202)
     async def start(cfg: Batch, background: BackgroundTasks):
         env = environment(cfg.environment_id)
-        if not cfg.allow_write or env["kind"] != "test" or cfg.base_url != env["base_url"]:
-            raise HTTPException(403, "请确认当前测试环境，本功能会写入和删除测试数据")
+        if not cfg.allow_write or cfg.confirmed_kind != env["kind"] or cfg.base_url != env["base_url"]:
+            raise HTTPException(403, "请重新核对当前环境类型、地址并确认写入和清理本轮数据")
         account = (await login(cfg.environment_id))["username"]
         previous = jobs.get(cfg.environment_id)
         if previous and previous["status"] == "running":

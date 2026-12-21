@@ -1,18 +1,40 @@
+import asyncio
 from types import SimpleNamespace
 from typing import get_type_hints
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import main, smoke_batch, smoke_reports
 
 
-def test_batch_dependencies_and_isolated_report(tmp_path, monkeypatch):
+@pytest.mark.parametrize("business", ["reservation_orders", "recordings"])
+def test_auto_voucher(monkeypatch, business):
+    from unittest.mock import AsyncMock
+    session = dict(environment_id=2, environment={"base_url": "https://example.invalid"},
+                   variables={}, steps=[], id="mock")
+    monkeypatch.setattr(main, "ensure_token", AsyncMock(return_value={"token": "mock"}))
+    rows = [{"voucher_code": "expired", "runtime_status": "expired"}, {"voucher_code": "usable"}]
+    request = AsyncMock(return_value={"status": "passed", "json": {"data": {"vouchers": rows}}})
+    monkeypatch.setattr(main, "scenario_request", request)
+    assert asyncio.run(main.resolve_voucher(session, business)) is None
+    assert request.await_args.kwargs["params"] == {"business_type": business}
+    assert session["variables"]["voucher_code"] == "usable"
+    assert asyncio.run(main.resolve_voucher(session, business)) is None
+    assert request.await_count == 1
+    session["variables"].clear()
+    rows.clear()
+    assert asyncio.run(main.resolve_voucher(session, business))["state"] == "failed"
+
+
+@pytest.mark.parametrize("kind", ["test", "prod"])
+def test_batch_dependencies_and_isolated_report(tmp_path, monkeypatch, kind):
     database = tmp_path / "batch.db"
     monkeypatch.setattr(main, "DB_PATH", database)
     monkeypatch.setattr(smoke_reports.shutil, "which", lambda _: None)
     main.init_db()
-    env = dict(kind="test", base_url="https://example.invalid")
+    env = dict(kind=kind, base_url="https://example.invalid")
     calls, names = {}, {}
     plan = smoke_batch.PLAN
     assert set(plan) == set(main.track_smoke.handlers) == set(smoke_reports.SCENARIOS)
@@ -49,9 +71,14 @@ def test_batch_dependencies_and_isolated_report(tmp_path, monkeypatch):
     data = dict(environment_id=1, base_url=env["base_url"], recording_id="archive", live_code="secret")
     assert client.post(path, json=data).status_code == 403
     data["allow_write"] = True
-    env["kind"] = "prod"
-    assert client.post(path, json=data).status_code == 403
-    env["kind"] = "test"
+    if kind == "prod":
+        assert client.post(path, json=data).status_code == 403
+    other_kind = "test" if kind == "prod" else "prod"
+    assert client.post(path, json=dict(data, confirmed_kind=other_kind)).status_code == 403
+    data["confirmed_kind"] = kind
+    assert client.post(path, json=dict(data, base_url="https://other.invalid")).status_code == 403
+    assert client.post(path, json=dict(data, allow_write=False)).status_code == 403
+    assert not calls
     assert client.post(path, json=data).status_code == 202
     job = client.get(path + "/1").json()
     assert job["status"] == "completed"
@@ -88,3 +115,16 @@ def test_batch_dependencies_and_isolated_report(tmp_path, monkeypatch):
         assert row["status"] == "completed"
         assert "secret" not in row["results"]
         assert len(smoke_reports.public_report(row)["results"]) == len(plan)
+
+    async def switch_environment(payload):
+        env["kind"] = other_kind
+        return {"status": "passed"}
+
+    switch_environment.__annotations__ = get_type_hints(track.handlers["page-query"])
+    track.handlers["page-query"] = switch_environment
+    calls.clear()
+    assert client.post(path, json=data).status_code == 202
+    changed = client.get(path + "/1").json()
+    assert not calls
+    assert len(changed["steps"]) == len(plan)
+    assert all(s["status"] == "skipped" for s in changed["steps"][1:])
