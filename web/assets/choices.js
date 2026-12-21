@@ -28,6 +28,13 @@ function attachChoices(container, path) {
     const select = document.createElement("select");
     select.setAttribute("aria-label", ref?.[1] || template?.parentElement.firstChild.textContent || key);
     input.before(select);
+    const required = input.required;
+    function showManual(manual) {
+      input.style.display = manual ? "" : "none";
+      input.required = required && manual;
+      select.required = required && !manual;
+    }
+    showManual(false);
     const setValue = value => {
       input.value = value;
       input.dispatchEvent(new Event("input", {bubbles:true}));
@@ -35,7 +42,7 @@ function attachChoices(container, path) {
     };
     select.onchange = () => {
       const manual = select.value === "__manual";
-      input.style.display = manual ? "" : "none";
+      showManual(manual);
       if (manual) input.focus();
       else setValue(select.value);
     };
@@ -51,13 +58,13 @@ function attachChoices(container, path) {
       }
       select.add(new Option("手动填写", "__manual"));
       select.value = [...select.options].some(o => o.value === input.value) ? input.value : "__manual";
-      input.style.display = select.value === "__manual" ? "" : "none";
-      select.required = input.required && !input.value;
+      showManual(select.value === "__manual");
       continue;
     }
     const [source, title] = ref;
+    input.placeholder = "请输入" + title + (title === "订单" ? "编号" : " ID");
     select.add(new Option("正在加载" + title, ""));
-    select.disabled = true;
+    select.setAttribute("aria-busy", "true");
     const parent = source === "stores-options" ? shop : source === "devices" ? store : null;
     if (parent) parent.addEventListener("change", () => setValue(""));
     api("/api/parameter-options/" + source + "?environment_id=" + encodeURIComponent(env)).then(rows => {
@@ -71,21 +78,32 @@ function attachChoices(container, path) {
           select.add(option);
         }
         select.add(new Option("手动填写 ID 或编号", "__manual"));
-        select.disabled = false;
+        select.removeAttribute("aria-busy");
         select.value = input.value && !valid.some(r => r.value === input.value) ? "__manual" : input.value;
-        input.style.display = select.value === "__manual" || !input.value ? "" : "none";
+        showManual(select.value === "__manual");
       }
       refresh();
       parent?.addEventListener("change", refresh);
       input.onchange = refresh;
-    }).catch(() => select.replaceChildren(new Option(title + "查询失败，可手动填写", "")));
+    }).catch(() => {
+      if (!select.isConnected || env !== $("environmentId").value) return;
+      select.replaceChildren(new Option(title + "查询失败", ""), new Option("手动填写 ID 或编号", "__manual"));
+      select.removeAttribute("aria-busy");
+      select.value = input.value ? "__manual" : "";
+      showManual(Boolean(input.value));
+    });
   }
 }
 
 function resetRecordingChoices() {
   for (const form of [$("highlightForm"), $("viewHighlightForm")]) {
     const field = form.elements.recording_id;
-    field.previousElementSibling?.matches("select") && field.previousElementSibling.remove();
+    const select = field.previousElementSibling;
+    if (select?.matches("select")) {
+      field.required = field.required || select.required;
+      select.remove();
+    }
+    field.onchange = null;
     field.style.display = "";
   }
 }

@@ -47,7 +47,7 @@ function renderOrdinary(section, action, title, flow) {
       ${deleting ? '<button type="button" class="secondary" name="refreshTargets">刷新列表</button>' : ""}
     </div>
     <p class="account-note">${esc(env.name)} · ${esc(env.base_url)}</p>
-    <p>${flow}</p><div class="parameter-fields">${cloud}
+    <p>${flow}</p><div class="parameter-fields">${deleting ? cloud : ""}
     ${creating && !server ? `<label>${user ? "用户名" : title.slice(2) + "名称"}<input name="resourceName" autocomplete="off" required></label>
       ${user ? `<label>初始密码<input type="password" autocomplete="new-password" name="password" required></label>
       <label>昵称<input name="nickname"></label><label>手机号<input name="phone" type="tel"></label>
@@ -55,12 +55,13 @@ function renderOrdinary(section, action, title, flow) {
       ${["create-group","create-role","create-user"].includes(action) ? '<label>描述<input name="description"></label>' : ""}
       ${action === "create-panel" ? '<label>面板布局<input type="number" min="1" name="layout" value="8" required></label>' : ""}
       ${relation ? `<label>关联${relation}（可多选）<select multiple size="6" name="relations" ${user ? "required" : ""}></select></label>` : ""}` : ""}
-    ${server ? `<label>服务器名称<input name="server_name" required></label>
-      <label>服务器编号<input name="server_sn" required autocomplete="off"></label>
+    ${server ? `<label>服务器名称<input name="server_name" required placeholder="请输入服务器名称"></label>
+      <label>服务器编号<input name="server_sn" required autocomplete="off" placeholder="请输入服务器编号"></label>
       <label>球馆<input name="shop_id" type="number" min="1" required></label>
       <label>场地<input name="store_id" type="number" min="1" required></label>
+      <div class="server-settings">${cloud}
       <label>区域<select name="is_overseas"><option value="0">国内</option><option value="1">海外</option></select></label>
-      <label>测试服务器<select name="is_test"><option value="0">否</option><option value="1">是</option></select></label>` : ""}
+      <label>测试服务器<select name="is_test"><option value="0">否</option><option value="1">是</option></select></label></div>` : ""}
     ${deleting ? '<label>本账号通过场景创建的记录（最近创建在前）<select required name="target"></select></label>' : ""}
     </div><button type="submit">开始${title}</button></form><div class="scenario-result" aria-live="polite"></div>`;
   const form = section.querySelector("form");

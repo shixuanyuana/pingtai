@@ -471,6 +471,14 @@ summary {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 12px;
 }
+.server-settings {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 0 12px;
+}
+#create-serverCard .parameter-fields label { min-width: 0; }
+#create-serverCard .parameter-fields :is(input, select) { height: 42px; }
 .parameter-help {
   margin: 4px 0 14px;
   color: #64758e;

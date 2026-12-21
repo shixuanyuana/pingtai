@@ -104,6 +104,9 @@ function openDocInputs(c) {
 
 function submitDocInputs(c) {
   const inputs = Object.create(null);
+  for (const select of $("parameterFields").querySelectorAll("select[required]")) {
+    if (!select.reportValidity()) return;
+  }
   for (const input of $("parameterFields").querySelectorAll("input")) {
     const {key,kind} = input.dataset;
     if (!input.reportValidity()) return;

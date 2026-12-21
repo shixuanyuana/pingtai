@@ -1248,7 +1248,7 @@ async function saveParameters(execute) {
   if (!parameterCase) return;
   if (parameterCase.module === docModule) return submitDocInputs(parameterCase);
   if (execute) {
-    for (const field of document.querySelectorAll("#parameterFields input[required]")) {
+    for (const field of document.querySelectorAll("#parameterFields [required]")) {
       if (!field.reportValidity()) return;
     }
   }
