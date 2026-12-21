@@ -426,7 +426,7 @@ const businessScenarios = [
 ];
 const scenarioOrder = [
   "scenarioNav", "deleteLiveNav", "recordingScenarioNav", "cancelRecordingNav",
-  "highlightNav", "delete-highlightNav", "viewHighlightNav",
+  "highlightNav", "viewHighlightNav", "delete-highlightNav",
   "venueNav", "deleteVenueNav", "create-shopNav", "delete-shopNav",
   "deviceCreateNav", "deviceDeleteNav", "create-serverNav", "delete-serverNav",
   "create-groupNav", "delete-groupNav", "create-panelNav", "delete-panelNav",
