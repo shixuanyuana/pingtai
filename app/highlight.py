@@ -44,6 +44,7 @@ class ViewHighlight(BaseModel):
 
 
 class HighlightIn(BaseModel):
+    reuse_point: bool = False
     environment_id: int
     allow_write: bool = False
     extra_points: list[Point] | None = Field(None, max_length=20)
@@ -61,7 +62,89 @@ class HighlightIn(BaseModel):
 from app import links
 
 
+class PanelPoint(BaseModel):
+    environment_id: int
+    allow_write: bool = False
+    recording_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$", max_length=255)
+    panel: int = Field(0, ge=0)
+    account_panel: int = Field(0, ge=0)
+    tag: int = Field(0, ge=0)
+    second: int = Field(14, ge=0)
+
+
 def register(app, track, get_environment, ensure_token, scenario_request, db=None):
+    @app.get("/api/scenarios/account-panels")
+    async def account_panels(environment_id: int):
+        env = get_environment(environment_id)
+        token = (await ensure_token(environment_id))["token"]
+        headers = {**env["headers"], "Authorization": f"Bearer {token}"}
+        async with httpx.AsyncClient(timeout=15) as client:
+            res = await scenario_request(client, "GET", env["base_url"].rstrip("/") + "/develop/tag-panels/options", headers)
+        rows = ((res.get("json") or {}).get("data") or {}).get("tag_panels")
+        if res["status"] != "passed" or not isinstance(rows, list):
+            raise HTTPException(502, "查询账号面板失败")
+        return [{"id": r["id"], "name": r.get("name")} for r in rows if r.get("id")]
+
+    @app.post("/api/scenarios/panel-point/run")
+    @track("panel-point")
+    async def panel_point(payload: PanelPoint):
+        if not payload.allow_write or (payload.panel and payload.account_panel):
+            raise HTTPException(403, "请确认录像和面板后执行")
+        env = get_environment(payload.environment_id)
+        token = (await ensure_token(payload.environment_id))["token"]
+        headers = {**env["headers"], "Authorization": f"Bearer {token}"}
+        root = "/develop/recordings/" + payload.recording_id
+        steps = []
+
+        async def send(name, suffix, body=None):
+            method = "GET" if body is None else "POST"
+            path = root + suffix
+            res = await scenario_request(client, method, env["base_url"].rstrip("/") + path, headers, body=body)
+            data = res.pop("json", None)
+            res.pop("response", None)
+            steps.append(dict(res, name=name, method=method, path=path))
+            return data.get("data") if res["status"] == "passed" and isinstance(data, dict) else None
+
+        def fail(reason):
+            steps[-1].update(status="failed", error=reason, name=reason)
+            return dict(status="failed", message=reason, steps=steps)
+
+        async with httpx.AsyncClient(timeout=20) as client:
+            rows = await send("查询录像面板", "/tag-panels")
+            if not isinstance(rows, list):
+                return fail("查询录像面板失败")
+            if payload.panel:
+                panel = next((r for r in rows if r.get("recording_tag_panels_id") == payload.panel), None)
+            elif payload.account_panel:
+                panel = next((r for r in rows if r.get("tag_panels_id") == payload.account_panel), None)
+            else:
+                panel = next((r for r in rows if r.get("tags")), None)
+            if not panel and not payload.panel:
+                body = {"tag_panel_id": payload.account_panel} if payload.account_panel else {}
+                bound = await send("添加录像面板", "/tag-panels", body)
+                if (not isinstance(bound, dict) or str(bound.get("recording_id")) != payload.recording_id
+                        or not bound.get("recording_tag_panels_id")
+                        or payload.account_panel and bound.get("tag_panel_id") != payload.account_panel):
+                    return fail("添加面板失败或关联不匹配")
+                rows = await send("复查录像面板", "/tag-panels")
+                panel = next((r for r in rows if r.get("recording_tag_panels_id") == bound["recording_tag_panels_id"]
+                              and r.get("tag_panels_id") == bound.get("tag_panel_id")), None) if isinstance(rows, list) else None
+            tags = (panel or {}).get("tags") or []
+            tag = next((t.get("tags_id") for t in tags if not payload.tag or t.get("tags_id") == payload.tag), None)
+            if not tag:
+                return fail("面板没有匹配标签，请刷新后选择其他面板")
+            panel_id = panel["recording_tag_panels_id"]
+            point = await send("录像打点", "/tags", dict(tag_id=tag, video_time=payload.second,
+                               recording_tag_panels_id=panel_id, duration_start=5, duration_end=5))
+            if not isinstance(point, dict) or str(point.get("recording_id")) != payload.recording_id or not point.get("recording_tags_id"):
+                return fail("打点失败或录像不匹配")
+            rows = await send("复查打点", "/tags")
+            key = point["recording_tags_id"]
+            if not isinstance(rows, list) or not any(r.get("recording_tags_id") == key for r in rows):
+                return fail("未查到本轮打点")
+            return dict(status="passed", message="录像面板和打点已核对", steps=steps,
+                        linked=dict(recording_tags_id=key, panel=panel_id, tag=tag))
+
     @app.post("/api/scenarios/view-highlight/run")
     @track("view-highlight")
     async def view_highlight(payload: ViewHighlight):
@@ -182,13 +265,15 @@ def register(app, track, get_environment, ensure_token, scenario_request, db=Non
                     rows = await send("核对已有打点", TAG_PATH, method="GET")
                     if not isinstance(rows, list) or not add(next((r for r in rows if r.get("recording_tags_id") == payload.existing_tag), None)):
                         return fail("已有打点不属于当前录像，请修改或清空")
-                for i, point in enumerate(points, 1):
+                if payload.reuse_point and not clips:
+                    return fail("缺少本轮打点")
+                for i, point in enumerate([] if payload.reuse_point else points, 1):
                     if not add(await send(f"录像打点 {i}", TAG_PATH, point)):
                         return fail("打点返回的录像、打点 ID 或时间区间无效")
                     rows = await send(f"复查打点 {i}", TAG_PATH, method="GET")
                     if not isinstance(rows, list) or not any(r.get("recording_tags_id") == clips[-1]["recording_tags_id"] for r in rows):
                         return fail("打点列表中未找到新建打点")
-                if payload.existing_tag:
+                if payload.existing_tag and not payload.reuse_point:
                     clips[0], clips[1] = clips[1], clips[0]
                 linked.update(recording_tags_id=clips[0]["recording_tags_id"], clips=clips,
                               clip_start_time=clips[0]["highlight_clip_start_time"],

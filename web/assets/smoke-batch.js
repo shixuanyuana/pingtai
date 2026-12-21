@@ -2,11 +2,11 @@ let batchTimer, batchVersion = 0;
 const batchForm = $("batchForm");
 let batchOptionsVersion = 0;
 
-function loadBatchOptions(env, keep) {
+function loadBatchOptions(env, keep, form = batchForm) {
   const version = ++batchOptionsVersion;
   const current = () => version === batchOptionsVersion && String(env.id) === $("environmentId").value;
-  const {live_store: live, recording_store: video, recording_id: recording, panel, tag} = batchForm.elements;
-  const saved = keep ? Object.fromEntries(new FormData(batchForm)) : {};
+  const {live_store: live, recording_store: video, recording_id: recording, panel, tag} = form.elements;
+  const saved = keep ? Object.fromEntries(new FormData(form)) : {};
   const reset = (field, label) => field.replaceChildren(new Option(label, ""));
   const add = (field, row) => {
     const option = new Option((row.name || "未命名") + " · " + row.id + (row.disabled ? "（停用）" : ""), row.id);
@@ -19,9 +19,9 @@ function loadBatchOptions(env, keep) {
       (options.length === 1 ? options[0].value : "");
   }
   const query = "?environment_id=" + env.id;
-  const stores = [live, video];
+  const stores = [live, video].filter(Boolean);
   stores.forEach(f => reset(f, "正在查询场地…"));
-  api("/api/scenarios/store-options" + query).then(rows => {
+  if (stores.length) api("/api/scenarios/store-options" + query).then(rows => {
     if (!current()) return;
     for (const field of stores) {
       reset(field, rows.some(r => !r.disabled) ? "请选择场地" : "当前账号暂无可用场地");
@@ -42,18 +42,32 @@ function loadBatchOptions(env, keep) {
     reset(tag, "请先选择面板");
     if (!id) return;
     try {
-      const rows = await api("/api/scenarios/recording-panels/" + encodeURIComponent(id) + query);
+      const [rows, account] = await Promise.all([
+        api("/api/scenarios/recording-panels/" + encodeURIComponent(id) + query),
+        api("/api/scenarios/account-panels" + query).catch(() => null)
+      ]);
       if (!current() || request !== sequence) return;
-      reset(panel, rows.length ? "请选择面板" : "此录像暂无面板");
-      for (const row of rows) add(panel, row);
+      reset(panel, "请选择面板");
+      const bound = rows.filter(row => row.tags.length);
+      for (const row of rows) add(panel, {...row, name:"已绑定 · " + row.name + (row.tags.length ? "" : "（无标签）"), disabled:!row.tags.length});
+      add(panel, {id:"0", name:"自动复用或添加默认面板"});
+      for (const row of account || []) {
+        if (!rows.some(p => p.account_id === row.id)) add(panel, {id:"new:"+row.id, name:"添加 · " + row.name});
+      }
+      if (!account) panel.add(new Option("账号面板查询失败，请刷新", ""));
       function showTags(preferred) {
+        if (panel.value === "0" || panel.value.startsWith("new:")) {
+          tag.replaceChildren(new Option("绑定后自动选择首个标签", "0"));
+          return;
+        }
         const tags = rows.find(r => String(r.id) === panel.value)?.tags || [];
         reset(tag, !panel.value ? "请先选择面板" : tags.length ? "请选择标签" : "此面板暂无标签");
         for (const row of tags) add(tag, row);
         choose(tag, preferred);
       }
       panel.onchange = () => showTags();
-      choose(panel, restore && saved.panel);
+      choose(panel, restore && saved.panel || bound[0]?.id || "0");
+      if (!panel.value) panel.value = String(bound[0]?.id || 0);
       showTags(restore && saved.panel === panel.value && saved.tag);
     } catch {
       if (current() && request === sequence) reset(panel, "面板查询失败，请刷新");
@@ -64,15 +78,52 @@ function loadBatchOptions(env, keep) {
   loadPanels(false);
   api("/api/parameter-options/recordings" + query).then(rows => {
     if (!current()) return;
-    reset(recording, "不选择，跳过集锦");
+    reset(recording, recording.required ? "请选择录像" : "不选择，跳过集锦");
     for (const row of rows) add(recording, {id:row.value, name:row.label, disabled:row.disabled});
     if (saved.recording_id && rows.some(r => !r.disabled && String(r.value) === saved.recording_id)) {
       recording.value = saved.recording_id;
       loadPanels(true);
     }
   }).catch(() => {
-    if (current()) reset(recording, "录像查询失败，跳过集锦");
+    if (current()) reset(recording, "录像查询失败，请刷新");
   });
+}
+
+function pointValues(form) {
+  const data = Object.fromEntries(new FormData(form));
+  if (data.panel?.startsWith("new:")) {
+    data.account_panel = data.panel.slice(4);
+    data.panel = 0;
+  }
+  return data;
+}
+
+function openPanelPoint() {
+  activatePage("panelPointCard", "panelPointNav");
+  const env = environments.find(e => String(e.id) === $("environmentId").value);
+  if (!env) return;
+  const form = $("panelPointForm"), output = $("panelPointResult");
+  const keep = form.dataset.env === String(env.id);
+  if (!keep) form.reset();
+  form.dataset.env = env.id;
+  output.textContent = env.name + " · " + env.base_url;
+  loadBatchOptions(env, keep, form);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const data = pointValues(form);
+    if (String(env.id) !== $("environmentId").value || !confirm(env.name + " · " + env.base_url +
+        "\n确认在录像 " + data.recording_id + " 上执行 " + form.elements.panel.selectedOptions[0].text +
+        " 并在第 " + data.second + " 秒打点？面板和打点将保留。")) return;
+    const button = form.querySelector("button");
+    button.disabled = true;
+    output.textContent = "正在核对面板并打点…";
+    try {
+      const result = await api("/api/scenarios/panel-point/run", {method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...data, environment_id:env.id, allow_write:true})});
+      if (form.dataset.env === String(env.id)) showExecution(output, result, "录像添加面板并打点", result.message);
+    } catch (err) { output.textContent = err.message; }
+    finally { button.disabled = false; }
+  };
 }
 
 function openSmokeBatch() {
@@ -147,9 +198,9 @@ batchForm.onsubmit = async event => {
     openSmokeBatch();
     return;
   }
-  const data = Object.fromEntries(new FormData(batchForm));
+  const data = pointValues(batchForm);
   const selected = key => batchForm.elements[key].selectedOptions[0].text;
-  const clip = data.recording_id ? "将对录像 " + selected("recording_id") + " 打点。" : "未指定历史录像，将跳过集锦。";
+  const clip = data.recording_id ? "录像 " + selected("recording_id") + " · " + selected("panel") + "，面板和打点会保留。" : "未指定历史录像，将跳过集锦。";
   const label = env.kind === "prod" ? "正式环境（可能产生真实扣费）" : "测试环境";
   if (!confirm(label + " · " + env.name + " · " + env.base_url +
       "\n直播场地 " + selected("live_store") + "，录像场地 " + selected("recording_store") +

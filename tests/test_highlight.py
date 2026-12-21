@@ -33,6 +33,31 @@ PAYLOAD = dict(environment_id=1, allow_write=True, recording_id="00test", tag_id
 URL = "/api/scenarios/create-highlight/run"
 
 
+@pytest.mark.parametrize("choice", [0, 72])
+def test_bind_then_reuse_point(client, monkeypatch, choice):
+    panel = dict(recording_tag_panels_id=3, tag_panels_id=72, tags=[dict(tags_id=1)])
+    binding = dict(recording_id="00test", tag_panel_id=72, recording_tag_panels_id=3)
+    request = mock_requests(monkeypatch, [], binding, [panel], TAG, [TAG], [panel], [TAG], TASK)
+    result = client.post("/api/scenarios/panel-point/run", json=dict(
+        environment_id=1, recording_id="00test", allow_write=True, account_panel=choice)).json()
+    assert result["linked"] == dict(panel=3, tag=1, recording_tags_id=72)
+    assert request.await_args_list[1].kwargs["json"] == ({"tag_panel_id": 72} if choice else {})
+    assert request.await_args_list[3].kwargs["json"]["recording_tag_panels_id"] == 3
+    clip = client.post(URL, json=dict(PAYLOAD, extra_points=[], existing_tag=72, reuse_point=True)).json()
+    assert clip["status"] == "passed"
+    assert request.await_count == 8
+    assert request.call_args.kwargs["json"]["tags"][0]["recording_tags_id"] == 72
+
+
+def test_existing_panel_no_rebind(client, monkeypatch):
+    panel = dict(recording_tag_panels_id=3, tag_panels_id=72, tags=[dict(tags_id=1)])
+    request = mock_requests(monkeypatch, [panel], TAG, [TAG])
+    result = client.post("/api/scenarios/panel-point/run", json=dict(
+        environment_id=1, recording_id="00test", allow_write=True, account_panel=72)).json()
+    assert result["status"] == "passed"
+    assert request.await_count == 3
+
+
 def test_batch_and_view(client, monkeypatch):
     panel = dict(recording_tag_panels_id=3, tags=[dict(tags_id=1)])
     video = dict(highlight_videos_id=10, recording_id="00test", recording_tags_id=72, highlights_id=23)

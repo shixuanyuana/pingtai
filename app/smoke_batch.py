@@ -23,14 +23,15 @@ class Batch(BaseModel):
     live_code: str = Field("", repr=False)
     recording_code: str = Field("", repr=False)
     recording_id: str = Field("", pattern=r"^[A-Za-z0-9_-]*$", max_length=255)
-    panel: int = Field(220, gt=0)
-    tag: int = Field(261, gt=0)
+    panel: int = Field(0, ge=0)
+    account_panel: int = Field(0, ge=0)
+    tag: int = Field(0, ge=0)
     second: int = Field(14, ge=0)
 
 
 PLAN = (
     "page-query", "create-live", "delete-live", "create-recording", "cancel-recording",
-    "create-highlight", "view-highlight", "delete-highlight",
+    "panel-point", "create-highlight", "view-highlight", "delete-highlight",
     "create-venue", "create-device", "delete-device", "create-server", "delete-server", "delete-venue",
     "create-group", "create-panel", "delete-panel", "delete-group",
     "create-role", "create-user", "delete-user", "delete-role",
@@ -68,11 +69,16 @@ async def parameters(key, cfg, results, suffix, choices, targets):
         return dict(variables=values)
     if key in ("delete-live", "cancel-recording", "delete-venue"):
         return dict(version=need("create-" + key.split("-")[1], "target_version"))
-    if key == "create-highlight":
+    if key == "panel-point":
         if not cfg.recording_id:
             raise Skip("未提供可剪辑的历史录像 ID")
+        return dict(recording_id=cfg.recording_id, panel=cfg.panel, account_panel=cfg.account_panel,
+                    tag=cfg.tag, second=cfg.second)
+    if key == "create-highlight":
+        point = need("panel-point", "linked")
         return dict(recording_id=cfg.recording_id, highlight_name="冒烟集锦" + suffix,
-                    recording_tag_panels_id=cfg.panel, tag_id=cfg.tag, video_time=cfg.second,
+                    recording_tag_panels_id=point["panel"], tag_id=point["tag"], video_time=cfg.second,
+                    existing_tag=point["recording_tags_id"], reuse_point=True,
                     duration_start=5, duration_end=5, extra_points=[])
     if key == "view-highlight":
         link = need("create-highlight", "linked")

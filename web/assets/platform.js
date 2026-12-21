@@ -315,6 +315,8 @@ let currentWorkspace = "api",
   editingCaseId = null,
   lastEnvironmentId = null;
 const businessScenarios = [
+  {card:"panelPointCard", nav:"panelPointNav", title:"录像添加面板并打点",
+   flow:"查询账号面板 → 添加或复用录像面板 → 打点并复查", open:() => openPanelPoint()},
   {
     card: "scenarioCard",
     nav: "scenarioNav",
@@ -386,7 +388,7 @@ const businessScenarios = [
 ];
 const scenarioOrder = [
   "page-queryNav", "scenarioNav", "deleteLiveNav", "recordingScenarioNav", "cancelRecordingNav",
-  "highlightNav", "viewHighlightNav", "delete-highlightNav",
+  "panelPointNav", "highlightNav", "viewHighlightNav", "delete-highlightNav",
   "venueNav", "deleteVenueNav",
   "deviceCreateNav", "deviceDeleteNav", "create-serverNav", "delete-serverNav",
   "create-groupNav", "delete-groupNav", "create-panelNav", "delete-panelNav",

@@ -1181,7 +1181,7 @@ async def recording_panels(recording_id: str, environment_id: int):
     rows = read_json_path(result.get("json"), "data")
     if result["status"] != "passed" or not isinstance(rows, list):
         raise HTTPException(502, "查询录像面板失败")
-    return [dict(id=p["recording_tag_panels_id"], name=p.get("tag_panels_name"),
+    return [dict(id=p["recording_tag_panels_id"], account_id=p.get("tag_panels_id"), name=p.get("tag_panels_name"),
                  tags=[dict(id=t["tags_id"], name=t.get("tags_text"))
                        for t in p.get("tags") or [] if t.get("tags_id")])
             for p in rows if p.get("recording_tag_panels_id")]

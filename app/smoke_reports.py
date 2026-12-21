@@ -19,6 +19,7 @@ from app.ordinary import TITLES
 
 SCENARIOS = {
     **TITLES,
+    "panel-point": "录像添加面板并打点",
     "create-highlight": "打点创建集锦",
     "view-highlight": "查看打点集锦",
     "create-live": "创建直播", "delete-live": "删除预约与直播",

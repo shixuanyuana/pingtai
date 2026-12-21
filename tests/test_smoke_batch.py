@@ -59,7 +59,7 @@ def test_batch_dependencies_and_isolated_report(tmp_path, monkeypatch, kind):
                     or getattr(payload, "highlight_name", ""))
             return dict(status="passed", target_version=key, shop_id=2, store_id=3,
                         resource_id=42, server_id=42, run_id="this-device", highlight_id=42,
-                        linked=dict(highlight_id=42, recording_tags_id=7))
+                        linked=dict(highlight_id=42, recording_tags_id=7, panel=223, tag=955))
         handle.__annotations__ = get_type_hints(main.track_smoke.handlers[key])
         return handle
 
@@ -89,6 +89,7 @@ def test_batch_dependencies_and_isolated_report(tmp_path, monkeypatch, kind):
     assert calls["delete-device"].run_id == "this-device"
     assert calls["create-server"].store_id == 3
     assert calls["create-user"].ids == calls["create-panel"].ids == [42]
+    assert calls["create-highlight"].existing_tag == 7 and calls["create-highlight"].reuse_point
     assert calls["view-highlight"].recording_tags_id == 7
     for key in names.keys() & calls.keys():
         if hasattr(calls[key], "target_id"):

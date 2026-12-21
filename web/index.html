@@ -42,6 +42,7 @@
             创建录像场景
           </button>
           <button class="nav" id="cancelRecordingNav" onclick="showCancelRecording()">取消录像场景</button>
+          <button class="nav" id="panelPointNav" onclick="openPanelPoint()">录像添加面板并打点</button>
           <button class="nav" id="highlightNav" onclick="showHighlight()">打点创建集锦场景</button>
           <button class="nav" id="viewHighlightNav" onclick="showViewHighlight()">查看打点集锦</button>
           <button class="nav" id="venueNav" onclick="showVenueScenario()">添加球馆和场地场景</button>
@@ -252,6 +253,20 @@
                 <button class="danger" id="removalSubmit" disabled>删除所选</button>
               </div>
             </dialog>
+          </section>
+          <section id="panelPointCard" class="card scenario-only">
+            <div class="smoke-toolbar"><h2>录像添加面板并打点</h2><button class="secondary" onclick="openPanelPoint()">刷新全部</button></div>
+            <p>选择历史录像，复用已绑定面板或添加账号面板。新面板绑定后取第一个可用标签，前后各截取 5 秒。面板和打点会保留。</p>
+            <form id="panelPointForm">
+              <div class="batch-fields">
+                <label>历史录像<select name="recording_id" required></select></label>
+                <label>录像标签面板<select name="panel"></select></label>
+                <label>标签<select name="tag"></select></label>
+                <label>打点位置（秒）<input name="second" type="number" min="0" value="14" required></label>
+              </div>
+              <button type="submit">添加面板并打点</button>
+            </form>
+            <div id="panelPointResult" class="scenario-result" role="status"></div>
           </section>
           <section id="highlightCard" class="card scenario-only">
             <h2>打点创建集锦</h2>
@@ -545,7 +560,7 @@
     <script src="/assets/catalog.js"></script>
     <script src="/assets/choices.js"></script>
     <script src="/assets/ordinary.js?v=20261221-23"></script>
-    <script src="/assets/platform.js?v=20261221-23"></script>
-    <script src="/assets/smoke-batch.js?v=20261221-2"></script>
+    <script src="/assets/platform.js?v=20261221-25"></script>
+    <script src="/assets/smoke-batch.js?v=20261221-3"></script>
   </body>
 </html>
