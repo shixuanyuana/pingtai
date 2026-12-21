@@ -250,7 +250,7 @@
           <section id="scenarioCard" class="card scenario-only">
             <div class="section-title">
               <h2>创建直播场景</h2>
-              <span class="tag">按顺序执行</span>
+              <button type="button" class="secondary" onclick="refreshScenario(this)">刷新全部</button>
             </div>
             <div class="account-note">
               本场景会在当前所选环境创建预约和直播数据：创建预约订单 → 核对预约详情 → 创建直播 → 查询直播列表。预约响应中的
@@ -272,7 +272,7 @@
           <section id="recordingScenarioCard" class="card scenario-only">
             <div class="section-title">
               <h2>创建录像场景</h2>
-              <span class="tag">按顺序执行</span>
+              <button type="button" class="secondary" onclick="refreshScenario(this)">刷新全部</button>
             </div>
             <div class="account-note">
               按场地查询设备 → 预览录像价格 → 创建录像 → 查询月计划 → 查询录像列表。列表请求固定使用

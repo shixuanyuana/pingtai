@@ -648,11 +648,47 @@ function scenarioTimes(start, durationMinutes) {
   return { start_time: format(start), end_time: format(end) };
 }
 function storeField(attribute) {
-  return `<label>场地 *<select required disabled data-${attribute}="store_id"><option value="">正在查询当前账号的场地…</option></select>
-    <button type="button" class="secondary" onclick="loadStores(this.previousElementSibling)">刷新场地</button></label>`;
+  return `<label>场地 *<select required disabled data-${attribute}="store_id"><option value="">正在查询当前账号的场地…</option></select></label>`;
+}
+async function refreshScenario(button) {
+  const card = button.closest("section");
+  const recording = card.id === "recordingScenarioCard";
+  const fields = $(recording ? "recordingScenarioFields" : "scenarioFields");
+  const submit = card.querySelector("button.scenario-run");
+  if (button.disabled || submit.disabled) return;
+  if (!recording && scenarioSessionId) return alert("直播已预约，请先完成当前场景。");
+  const version = environmentVersion;
+  const store = fields.querySelector("select");
+  button.disabled = submit.disabled = true;
+  button.textContent = "刷新中…";
+  try {
+    const definition = await api("/api/scenarios/create-" + (recording ? "recording" : "live"));
+    if (version !== environmentVersion || store !== fields.querySelector("select") || (!recording && scenarioSessionId)) return;
+    const edited = new Map();
+    const key = recording ? "recordingScenarioVariable" : "scenarioVariable";
+    for (const input of fields.querySelectorAll("input")) {
+      if (!input.readOnly && input.value !== input.defaultValue) edited.set(input.dataset[key], input.value);
+    }
+    const defaults = recording ? recordingScenarioOpenDefaults : scenarioOpenDefaults;
+    if (!edited.has("start_time") && !edited.has("end_time")) {
+      Object.assign(defaults, scenarioTimes(new Date(Math.floor(Date.now() / 60000) * 60000), 20));
+    }
+    if (recording) recordingScenarioDefinition = definition;
+    else scenarioDefinition = definition;
+    const loading = recording ? renderRecordingScenario(undefined, store?.value) : renderScenario(undefined, store?.value);
+    for (const input of fields.querySelectorAll("input")) {
+      if (!input.readOnly && edited.has(input.dataset[key])) input.value = edited.get(input.dataset[key]);
+    }
+    await loading;
+  } catch (error) {
+    if (version === environmentVersion) alert("刷新失败：" + error.message);
+  } finally {
+    button.disabled = submit.disabled = false;
+    button.textContent = "刷新全部";
+  }
 }
 const storeLoads = new WeakMap();
-async function loadStores(select) {
+async function loadStores(select, previous) {
   if (!select) return;
   const envId = $("environmentId").value;
   const request = {};
@@ -675,12 +711,13 @@ async function loadStores(select) {
       select.add(option);
     }
     const preferred = recording ? 301 : 116;
-    const choice = available.find(row => row.id === preferred) || (available.length === 1 && available[0]);
+    const choice = previous ? available.find(row => String(row.id) === previous) :
+      available.find(row => row.id === preferred) || (available.length === 1 && available[0]);
     if (choice) select.value = String(choice.id);
     select.disabled = !available.length;
     select.dataset.environment = envId;
   } catch (error) {
-    if (current()) select.replaceChildren(new Option("加载失败，请登录后刷新场地：" + error.message, ""));
+    if (current()) select.replaceChildren(new Option("加载失败，请登录后点击刷新全部：" + error.message, ""));
   }
 }
 function selectedStore(container) {
@@ -700,7 +737,7 @@ async function showScenarioPage() {
   if (!scenarioDefinition) scenarioDefinition = await api("/api/scenarios/create-live");
   renderScenario();
 }
-function renderScenario(fields = scenarioDefinition?.fields || []) {
+function renderScenario(fields = scenarioDefinition?.fields || [], previous) {
   $("scenarioFlow").innerHTML = (scenarioDefinition?.steps || [])
     .map(
       (s, i) =>
@@ -715,7 +752,7 @@ function renderScenario(fields = scenarioDefinition?.fields || []) {
         `<label>${esc(f.label)}${f.required ? " *" : ""}<input data-scenario-variable="${esc(f.name)}" value="${esc(values[f.name] ?? f.default ?? "")}" placeholder="${esc(f.hint)}" ${f.readonly ? "readonly" : ""}></label>`,
     )
     .join("");
-  loadStores($("scenarioFields").querySelector("select"));
+  return loadStores($("scenarioFields").querySelector("select"), previous);
 }
 async function showRecordingScenarioPage() {
   activatePage("recordingScenarioCard", "recordingScenarioNav");
@@ -730,7 +767,7 @@ async function showRecordingScenarioPage() {
     recordingScenarioDefinition = await api("/api/scenarios/create-recording");
   renderRecordingScenario();
 }
-function renderRecordingScenario(fields = recordingScenarioDefinition?.fields || []) {
+function renderRecordingScenario(fields = recordingScenarioDefinition?.fields || [], previous) {
   $("recordingScenarioFlow").innerHTML = (recordingScenarioDefinition?.steps || [])
     .map(
       (s, i) =>
@@ -745,7 +782,7 @@ function renderRecordingScenario(fields = recordingScenarioDefinition?.fields ||
         `<label>${esc(f.label)}${f.required ? " *" : ""}<input data-recording-scenario-variable="${esc(f.name)}" value="${esc(values[f.name] ?? f.default ?? "")}" placeholder="${esc(f.hint)}"></label>`,
     )
     .join("");
-  loadStores($("recordingScenarioFields").querySelector("select"));
+  return loadStores($("recordingScenarioFields").querySelector("select"), previous);
 }
 function recordingScenarioVariables() {
   const variables = {};
