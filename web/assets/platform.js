@@ -2,7 +2,7 @@ let deviceVenueTarget = null,
   deviceDeleteEnvironment = null;
 async function showDeviceCreate() {
   activatePage("deviceCreateCard", "deviceCreateNav");
-  $("deviceName").value = "自动设备";
+  $("deviceName").value = "自动设备" + scenarioSuffix();
   const suffix = crypto.getRandomValues(new Uint8Array(5));
   $("deviceSn").value = ["02", ...Array.from(suffix, (byte) => byte.toString(16).padStart(2, "0"))]
     .join(":")
@@ -147,7 +147,15 @@ function showVenueScenario() {
   venueEnvironmentId = Number($("environmentId").value);
   const env = environments.find((e) => e.id === venueEnvironmentId);
   $("venueEnvironment").textContent = `当前环境：${env?.name || "未选择"} · ${env?.base_url || "地址未配置"}`;
-  $("venueForm").elements.confirm_write.checked = false;
+  const fields = $("venueForm").elements;
+  const suffix = scenarioSuffix();
+  for (const [field, prefix] of [[fields.name, "自动球馆"], [fields.stores_name, "自动场地"]]) {
+    if (!field.value || field.value === field.defaultValue) {
+      field.defaultValue = prefix + suffix;
+      field.value = field.defaultValue;
+    }
+  }
+  fields.confirm_write.checked = false;
 }
 async function runVenueScenario(event) {
   event.preventDefault();
@@ -377,13 +385,12 @@ const businessScenarios = [
   ...ordinaryScenarios(),
 ];
 const scenarioOrder = [
-  "scenarioNav", "deleteLiveNav", "recordingScenarioNav", "cancelRecordingNav",
+  "page-queryNav", "scenarioNav", "deleteLiveNav", "recordingScenarioNav", "cancelRecordingNav",
   "highlightNav", "viewHighlightNav", "delete-highlightNav",
   "venueNav", "deleteVenueNav",
   "deviceCreateNav", "deviceDeleteNav", "create-serverNav", "delete-serverNav",
   "create-groupNav", "delete-groupNav", "create-panelNav", "delete-panelNav",
-  "create-roleNav", "delete-roleNav", "create-userNav", "delete-userNav",
-  "page-queryNav", "visible-queryNav"
+  "create-roleNav", "delete-roleNav", "create-userNav", "delete-userNav"
 ];
 businessScenarios.sort((a, b) => scenarioOrder.indexOf(a.nav) - scenarioOrder.indexOf(b.nav));
 const scenarioMenu = $("scenarioNav").parentElement;
@@ -683,7 +690,7 @@ async function showScenarioPage() {
   if (!scenarioSessionId)
     scenarioOpenDefaults = {
       voucher_code: "",
-      matches_name: "荣耀直播联谊赛",
+      matches_name: "自动直播" + scenarioSuffix(),
       ...scenarioTimes(new Date(Math.floor(Date.now() / 60000) * 60000), 20),
     };
   if (!scenarioDefinition) scenarioDefinition = await api("/api/scenarios/create-live");
@@ -711,7 +718,7 @@ async function showRecordingScenarioPage() {
   $("recordingScenarioResult").textContent = "";
   $("recordingScenarioWriteConfirm").checked = false;
   recordingScenarioOpenDefaults = {
-    recording_name: "录像",
+    recording_name: "自动录像" + scenarioSuffix(),
     voucher_code: "",
     ...scenarioTimes(new Date(Math.floor(Date.now() / 60000) * 60000), 20),
   };
@@ -1163,6 +1170,18 @@ function reservationOrderDefaults() {
 }
 function parameterDefaults(c, variables) {
   const values = { ...variables };
+  if (c.method === "POST") {
+    const suffix = scenarioSuffix();
+    const defaults = {
+      "/develop/shops": {shop_name: "自动球馆" + suffix, name: "自动球馆" + suffix},
+      "/develop/stores": {stores_name: "自动场地" + suffix},
+      "/develop/devices": {device_name: "自动设备" + suffix},
+      "/develop/servers": {server_name: "自动服务器" + suffix},
+    };
+    for (const [key, value] of Object.entries(defaults[c.path] || {})) {
+      if (!values[key]) values[key] = value;
+    }
+  }
   if (c.category === "录像集锦") {
     return { tag_id: 261, video_time: 14, recording_tag_panels_id: 220, duration_start: 5,
       duration_end: 5, perspective_type: "normal_algo", highlight_name: "自动集锦", ...variables };

@@ -471,6 +471,57 @@ summary {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 12px;
 }
+.generated-password { position: relative; min-width: 0; }
+.generated-password input { padding-right: 58px; }
+.generated-password button {
+  position: absolute;
+  right: 6px;
+  bottom: 18px;
+  margin: 0;
+  background: #edf3ff;
+  color: #2346ae;
+  padding: 6px 9px;
+  font-size: 12px;
+}
+.permission-field {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 4px 0 16px;
+  border: 1px solid #dce3ee;
+  border-radius: 9px;
+  padding: 0 12px;
+}
+.permission-field > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  cursor: pointer;
+  font-size: 13px;
+  color: #263750;
+}
+.permission-field > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid #64758e;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  margin: 0 4px 4px 0;
+}
+.permission-field[open] > summary::after { transform: rotate(225deg); margin-top: 6px; }
+.permission-field[open] { padding-bottom: 12px; }
+.permission-field .permission-count { margin-left: auto; }
+.permission-field button.permission-reset { padding: 5px 10px; font-size: 12px; flex: none; }
+.permission-field .permission-search { margin: 8px 0; }
+.permission-empty { text-align: center; color: #64758e; }
+.permission-header { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+.permission-count { color: #3158ba; }
+.permission-list { max-height: min(260px, 36vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; border: 1px solid #dce3ee; border-radius: 8px; }
+.permission-list label:not([hidden]) { display: flex; gap: 10px; align-items: center; padding: 9px 12px; cursor: pointer; color: #263750; }
+.permission-list label[hidden] { display: none; }
+.permission-list label:has(:checked) { background: #edf3ff; color: #2346ae; }
+.permission-list input[type="checkbox"] { margin: 0; width: 16px; height: 16px; flex: none; accent-color: #345bd6; }
 .server-settings {
   grid-column: 1 / -1;
   display: grid;

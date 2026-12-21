@@ -30,7 +30,6 @@ def client_for(responses, calls):
     ("delete-panel", "tag-panels", "tag_panels_id", "tag_panels_name"),
     ("delete-role", "roles", "roles_id", "slug"),
     ("delete-server", "servers", "id", "server_name"),
-    ("delete-shop", "shops", "id", "name"),
     ("delete-highlight", "highlights", "highlights_id", "highlights_name"),
 ])
 def test_delete(action, path, key, name):
@@ -69,7 +68,7 @@ def test_create_server():
 
 @pytest.mark.parametrize("kind,key,field", [
     ("group", "groups_id", "groups_name"), ("panel", "tag_panels_id", "tag_panels_name"),
-    ("role", "roles_id", "slug"), ("user", "id", "username"), ("shop", "id", "name"),
+    ("role", "roles_id", "slug"), ("user", "id", "username"),
 ])
 def test_created_target_is_scoped_and_consumed(kind, key, field):
     row = {key: 17, field: "same-name"}
@@ -87,6 +86,16 @@ def test_created_target_is_scoped_and_consumed(kind, key, field):
     delete = dict(payload, target_name=target["name"], target_id=17, version=target["version"])
     assert client.post(f"/api/scenarios/delete-{kind}/run", json=delete).json()["status"] == "passed"
     assert not client.get(url, params={"environment_id": 2}).json()
+
+
+def test_role_rejects_missing_permissions_before_post():
+    calls = []
+    client = client_for([], calls)
+    result = client.post("/api/scenarios/create-role/run", json={
+        "environment_id": 2, "allow_write": True, "name": "example", "ids": []})
+    assert result.status_code == 422
+    assert "权限" in result.json()["detail"]
+    assert not calls
 
 
 def test_query():

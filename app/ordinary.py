@@ -1,7 +1,6 @@
 """普通用户场景。仅返回选项及步骤摘要。"""
 import calendar
 import hashlib
-from urllib.parse import quote
 from datetime import date
 
 from app import links
@@ -17,17 +16,15 @@ TARGETS = {
     "delete-panel": ("tag-panels", "tag_panels_id", "tag_panels_name"),
     "delete-user": ("auth/users", "id", "username"),
     "delete-server": ("servers", "id", "server_name"),
-    "delete-shop": ("shops", "id", "name"),
     "delete-highlight": ("highlights", "highlights_id", "highlights_name"),
 }
 TITLES = {"create-server": "创建服务器", "delete-server": "删除服务器",
-          "delete-shop": "单独删除球馆", "delete-highlight": "删除集锦", "page-query": "网页页面查询"}
+          "delete-highlight": "删除集锦", "page-query": "网页页面查询"}
 
 
-for kind, label in {"group": "群组", "role": "角色", "panel": "面板", "user": "用户", "shop": "单独球馆"}.items():
+for kind, label in {"group": "群组", "role": "角色", "panel": "面板", "user": "用户"}.items():
     TITLES["create-" + kind] = "创建" + label
     TITLES["delete-" + kind] = "删除" + label
-TITLES["visible-query"] = "可见区域全部查询"
 
 
 class Query(BaseModel):
@@ -110,13 +107,14 @@ def creation(action, payload):
                                    nickname=payload.nickname or name, phone=payload.phone, desc=payload.description,
                                    role_ids=payload.ids, sms_notification_enabled=payload.notify, recording_valid_days=0)
     if action == "create-role":
+        if not payload.ids:
+            raise HTTPException(422, "请至少选择一项角色权限")
         return "roles", dict(roles_name="", slug=name, description=payload.description, rule_ids=payload.ids)
     if action == "create-group":
         return "groups", dict(groups_name=name, groups_description=payload.description)
     if action == "create-panel":
         return "tag-panels", dict(tag_panels_name=name, groups_ids=payload.ids, layout_type=payload.layout_type)
-    return "shops", dict(name=name, city_id=[], banner_url="", video_info={"src": "", "poster": ""},
-                         groups_ids=[], status="1")
+    raise HTTPException(404, "未知创建场景")
 
 
 def register(app, track, environment, login, request, db):
@@ -140,6 +138,12 @@ def register(app, track, environment, login, request, db):
             steps.append(dict(name=label, **{k: result.get(k) for k in
                               ("status", "http_status", "business_code", "duration_ms")}))
             if result["status"] != "passed":
+                if action == "create-role" and method == "POST":
+                    response = result.get("json")
+                    if isinstance(response, dict):
+                        message = response.get("message") or response.get("msg")
+                        if isinstance(message, str):
+                            steps[-1]["error"] = message[:240]
                 return None
             return result["json"].get("data")
 
@@ -148,37 +152,10 @@ def register(app, track, environment, login, request, db):
             return dict(status="passed" if ok else "failed", steps=steps, message=message, **extra)
 
         async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
-            if action in ("page-query", "visible-query"):
-                missing = []
+            if action == "page-query":
                 for path, params in page_requests():
-                    data = await send(path, params)
-                    if action == "page-query":
-                        continue
-                    if path == "recordings" and params.get("type") == "video":
-                        videos = data.get("data") if isinstance(data, dict) else None
-                        if videos and videos[0].get("id"):
-                            rid = quote(str(videos[0]["id"]), safe="")
-                            await send(f"recordings/{rid}")
-                            await send(f"recordings/{rid}/tags")
-                        else:
-                            missing.append("录像详情与打点")
-                        await send("clip-download/me/tasks", dict(PAGE, task_type="recording_clip"))
-                    if path == "highlights":
-                        rows = data.get("result") if isinstance(data, dict) else None
-                        hid = rows[0].get("highlights_id") if rows else None
-                        detail = await send(f"highlights/{hid}") if type(hid) is int else None
-                        videos = detail.get("videos") if isinstance(detail, dict) else None
-                        vid = videos[0].get("highlight_videos_id") if videos else None
-                        if type(vid) is int:
-                            await send(f"highlight-videos/{vid}")
-                        else:
-                            missing.append("集锦视频" if hid else "集锦详情与视频")
-                result = summary()
-                if missing:
-                    result["message"] = "缺少可用记录，未查询：" + "、".join(missing)
-                    if result["status"] == "passed":
-                        result["status"] = "needs_input"
-                return result
+                    await send(path, params)
+                return summary()
 
             if action in TARGETS:
                 path, key, name = TARGETS[action]
@@ -230,6 +207,8 @@ def register(app, track, environment, login, request, db):
                 path, key, name = TARGETS[kind]
                 endpoint, body = creation(action, payload)
                 data = await send(endpoint, method="POST", body=body)
+                if steps[-1]["status"] != "passed":
+                    return summary("创建请求失败，请检查下方步骤")
                 resource_id = data.get(key) if isinstance(data, dict) else None
                 if type(resource_id) is not int or resource_id <= 0:
                     steps[-1]["status"] = "failed"
@@ -290,21 +269,47 @@ def register(app, track, environment, login, request, db):
                 raise HTTPException(409, "登录结果缺少当前用户 ID")
             params = {"user_id": auth["uid"]}
         headers = {**env.get("headers", {}), "Authorization": "Bearer " + auth["token"]}
+        base = env["base_url"].rstrip("/") + "/develop/"
+        admin_ids = None
         async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
-            response = await request(client, "GET", env["base_url"].rstrip("/") + "/develop/" + path,
-                                     headers, params=params)
+            response = await request(client, "GET", base + path, headers, params=params)
+            if action == "create-role" and env.get("kind") == "test":
+                roles = await request(client, "GET", base + "roles", headers, params={"page_num": 1, "page_size": 100})
+                if roles["status"] == "passed":
+                    admins = [row for row in roles["json"]["data"]["result"]
+                              if row.get("roles_name") == "admin" and row.get("slug") == "管理员"]
+                    if len(admins) == 1:
+                        role_id = int(admins[0]["roles_id"])
+                        detail = await request(client, "GET", base + f"roles/{role_id}", headers)
+                        if detail["status"] == "passed":
+                            role = detail["json"]["data"]
+                            if role.get("roles_id") == role_id and isinstance(role.get("rule_ids"), list):
+                                admin_ids = {int(rule) for rule in role["rule_ids"]}
         if response["status"] != "passed":
             raise HTTPException(502, "查询关联选项失败")
         data = response["json"]["data"]
         if action != "create-role":
-            return options(data, key, name)
+            rows = options(data, key, name)
+            if action == "create-user" and env.get("kind") == "test":
+                owner = links.scope(environment_id, env, auth)
+                recent = links.available(db, owner, "delete-role", 1)
+                if recent:
+                    for row in rows:
+                        if (row["id"] == recent[0]["id"] and row["name"] == recent[0]["name"]
+                                and row["name"].startswith("自动角色")):
+                            row["suggested"] = True
+            return rows
 
         def flatten(rows, prefix=""):
             for row in rows:
                 title = prefix + str(row[name])
                 yield dict(id=row[key], name=title, required=row.get("is_required") in (1, "1", True))
                 yield from flatten(row.get("children") or [], title + " / ")
-        return list(flatten(data))
+        rows = list(flatten(data))
+        if env.get("kind") == "test":
+            for row in rows:
+                row["admin_default"] = None if admin_ids is None else int(row["id"]) in admin_ids
+        return rows
 
     @app.get("/api/ordinary/{action}/targets")
     async def targets(action: str, environment_id: int, is_clound: int = 1):
@@ -316,11 +321,6 @@ def register(app, track, environment, login, request, db):
     @track("page-query")
     async def query_pages(payload: Query):
         return await execute("page-query", payload)
-
-    @app.post("/api/scenarios/visible-query/run")
-    @track("visible-query")
-    async def query_visible(payload: Query):
-        return await execute("visible-query", payload)
 
     def add_action(action):
         @app.post(f"/api/scenarios/{action}/run", name=action)
