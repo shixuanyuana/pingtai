@@ -332,3 +332,4 @@ def register(app, track, environment, login, request, db):
 
     for action in (*TARGETS, *(key for key in TITLES if key.startswith("create-"))):
         add_action(action)
+    return choices, targets

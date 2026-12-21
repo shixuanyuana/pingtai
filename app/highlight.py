@@ -116,7 +116,7 @@ def register(app, track, get_environment, ensure_token, scenario_request, db=Non
                 return fail("视频与集锦、录像或打点不匹配")
             if owner:
                 links.pending_clip(db, owner, payload.recording_id, tag, detail.get("highlights_name") or payload.highlight_name, hid)
-            return dict(status="passed", message=f"关联核对通过，集锦 {hid}，视频 {vid}，打点 {tag}", steps=steps)
+            return dict(status="passed", highlight_id=hid, message=f"关联核对通过，集锦 {hid}，视频 {vid}，打点 {tag}", steps=steps)
 
     @app.post("/api/scenarios/create-highlight/run")
     @track("create-highlight")

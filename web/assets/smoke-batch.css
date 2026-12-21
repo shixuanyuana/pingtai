@@ -1,0 +1,11 @@
+#batchNav { color: #2452d4; font-weight: 600 }
+#batchForm { margin-bottom: 16px }
+.batch-fields { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)) }
+.batch-fields input { width:100%; margin-top:6px }
+#batchProgress { width:100%; accent-color:#305be8; height:10px }
+#batchSteps > div { display:flex; align-items:center; flex-wrap:wrap; gap:12px; border-bottom:1px solid #e6ecf6; padding:12px 0 }
+#batchSteps b { color:#147350 }
+#batchSteps .failed, #batchSteps .error { color:#bc3131 }
+#batchSteps .skipped { color:#926111 }
+#batchSteps small { margin-left:auto }
+#batchResult[hidden], #batchReport[hidden] { display:none }

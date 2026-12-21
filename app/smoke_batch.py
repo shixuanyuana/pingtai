@@ -1,0 +1,198 @@
+"""Run the registered scenarios serially and export only this batch's outcomes."""
+import asyncio
+import logging
+import secrets
+import time
+import uuid
+from datetime import datetime, timedelta
+from typing import get_type_hints
+
+from fastapi import BackgroundTasks, HTTPException
+from pydantic import BaseModel, Field
+
+from app import smoke_reports as reports
+
+
+class Batch(BaseModel):
+    environment_id: int
+    base_url: str
+    allow_write: bool = False
+    live_store: int = Field(116, gt=0)
+    recording_store: int = Field(301, gt=0)
+    live_code: str = Field("", repr=False)
+    recording_code: str = Field("", repr=False)
+    recording_id: str = Field("", pattern=r"^[A-Za-z0-9_-]*$", max_length=255)
+    panel: int = Field(220, gt=0)
+    tag: int = Field(261, gt=0)
+    second: int = Field(14, ge=0)
+
+
+PLAN = (
+    "page-query", "create-live", "delete-live", "create-recording", "cancel-recording",
+    "create-highlight", "view-highlight", "delete-highlight",
+    "create-venue", "create-device", "delete-device", "create-server", "delete-server", "delete-venue",
+    "create-group", "create-panel", "delete-panel", "delete-group",
+    "create-role", "create-user", "delete-user", "delete-role",
+)
+
+
+class Skip(Exception):
+    pass
+
+
+def serial():
+    return "02:" + secrets.token_bytes(5).hex(":").upper()
+
+
+async def parameters(key, cfg, results, suffix, choices, targets):
+    env = cfg.environment_id
+
+    def need(step, field):
+        value = results.get(step, {}).get(field)
+        if not value:
+            raise Skip(reports.SCENARIOS[step] + "未返回本轮有效关联信息")
+        return value
+
+    if key == "page-query":
+        return {}
+    if key in ("create-live", "create-recording"):
+        live = key == "create-live"
+        start = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=30 if live else 60)
+        values = dict(store_id=cfg.live_store if live else cfg.recording_store,
+                      voucher_code=cfg.live_code if live else cfg.recording_code,
+                      start_time=str(start), end_time=str(start + timedelta(minutes=20)))
+        values["matches_name" if live else "recording_name"] = "冒烟" + suffix
+        return dict(variables=values)
+    if key in ("delete-live", "cancel-recording", "delete-venue"):
+        return dict(version=need("create-" + key.split("-")[1], "target_version"))
+    if key == "create-highlight":
+        if not cfg.recording_id:
+            raise Skip("未提供可剪辑的历史录像 ID")
+        return dict(recording_id=cfg.recording_id, highlight_name="冒烟集锦" + suffix,
+                    recording_tag_panels_id=cfg.panel, tag_id=cfg.tag, video_time=cfg.second,
+                    duration_start=5, duration_end=5, extra_points=[])
+    if key == "view-highlight":
+        link = need("create-highlight", "linked")
+        return dict(recording_id=cfg.recording_id, highlight_name="冒烟集锦" + suffix,
+                    highlight_id=link.get("highlight_id"), recording_tags_id=link["recording_tags_id"])
+    if key == "create-venue":
+        return dict(name="冒烟球馆" + suffix, stores_name="冒烟场地" + suffix)
+    if key == "create-device":
+        return dict(venue_version=need("create-venue", "target_version"),
+                    device_name="冒烟设备" + suffix, device_sn=serial())
+    if key == "delete-device":
+        return dict(run_id=need("create-device", "run_id"))
+    if key == "create-server":
+        return dict(shop_id=need("create-venue", "shop_id"), store_id=need("create-venue", "store_id"),
+                    server_name="冒烟服务器" + suffix, server_sn=serial(), is_test=1)
+    if key.startswith("delete-"):
+        kind = key.split("-")[1]
+        if kind == "highlight":
+            rid = need("view-highlight", "highlight_id")
+        else:
+            rid = need("create-" + kind, "server_id" if kind == "server" else "resource_id")
+        rows = [row for row in await targets(key, env)
+                if row["id"] == rid and row["name"].endswith(suffix)]
+        if len(rows) != 1:
+            raise Skip("本轮创建的 ID、名称与账号关联记录不匹配")
+        return dict(target_id=rid, version=rows[0]["version"], target_name=rows[0]["name"])
+    if key == "create-role":
+        rules = await choices(key, env)
+        ids = [int(r["id"]) for r in rules if r.get("required") or
+               r["name"] == "直播管理 / 直播预约 / 预约列表-查询"]
+        if not ids:
+            raise Skip("未找到可分配的基础查询权限")
+        return dict(name="testrole" + suffix, ids=ids)
+    if key == "create-user":
+        return dict(name="test" + suffix, nickname="冒烟用户" + suffix,
+                    password="Aa9!" + secrets.token_hex(9), ids=[need("create-role", "resource_id")])
+    if key == "create-panel":
+        return dict(name="冒烟面板" + suffix, ids=[need("create-group", "resource_id")])
+    if key == "create-group":
+        return dict(name="冒烟群组" + suffix)
+    raise ValueError(key)
+
+
+def register(app, track, database, environment, login, choices, targets, sessions):
+    jobs = {}
+
+    async def execute(cfg, job, account):
+        results, ids = {}, []
+        env = cfg.environment_id
+        suffix = secrets.token_hex(4)
+        try:
+            for key in PLAN:
+                job["current"] = reports.SCENARIOS[key]
+                started = time.time()
+                error, result = "", {}
+                try:
+                    current = environment(env)
+                    if (current["base_url"] != cfg.base_url or current["kind"] != "test"
+                            or (await login(env))["username"] != account):
+                        raise Skip("环境或账号已变化，请核查已创建的资源")
+                    args = await parameters(key, cfg, results, suffix, choices, targets)
+                    handler = track.handlers[key]
+                    model = get_type_hints(handler)["payload"]
+                    payload = model(environment_id=env, allow_write=True, **args)
+                    result = await handler(payload)
+                    if key in ("create-live", "create-recording"):
+                        # A batch never resumes a session. Discard temporary credentials.
+                        sessions.pop(result.get("session_id"), None)
+                        if result.get("state") == "needs_input":
+                            error = ("已提交预约但缺少授权码，请人工核查订单" if result.get("steps")
+                                     else "未读取到凭证码，请填写对应场地的凭证")
+                    if key == "view-highlight":
+                        for delay in (3, 6, 10, 15, 20):
+                            if result["status"] == "passed":
+                                break
+                            await asyncio.sleep(delay)
+                            result = await handler(payload)
+                except Skip as exc:
+                    result, error = {"state": "needs_input"}, str(exc)
+                except HTTPException as exc:
+                    error = f"请求失败 HTTP {exc.status_code}，请核对账号、参数与关联记录"
+                except Exception:
+                    logging.exception("Batch step failed: %s", key)
+                    error = "场景异常，请检查服务日志"
+                run_id = uuid.uuid4().hex
+                entry = reports.save_run(database(), env, key, result, started, error, run_id)
+                ids.append(run_id)
+                job["steps"].append({k: entry[k] for k in ("name", "status", "reason", "duration_ms")})
+                if entry["status"] == "passed":
+                    results[key] = result
+                elif result.get("target_version"):
+                    # A final GET may fail after creation. The delete endpoint
+                    # still validates the exact version, IDs and readiness.
+                    results[key] = {"target_version": result["target_version"]}
+            job["current"] = "生成报告"
+            background = BackgroundTasks()
+            report = track.create_report(reports.Selection(environment_id=env, run_ids=ids), background)
+            await background()
+            with reports.connect(database()) as conn:
+                row = conn.execute("SELECT status FROM test_reports WHERE id=?", (report["id"],)).fetchone()
+            if not row or row["status"] != "completed":
+                raise RuntimeError("Report export failed")
+            job.update(status="completed", url=report["url"])
+        except Exception:
+            logging.exception("Batch failed")
+            job.update(status="error", error="执行或导出中断，请查看冒烟记录并核查未清理的资源")
+        finally:
+            job["current"] = ""
+
+    @app.post("/api/smoke-batches", status_code=202)
+    async def start(cfg: Batch, background: BackgroundTasks):
+        env = environment(cfg.environment_id)
+        if not cfg.allow_write or env["kind"] != "test" or cfg.base_url != env["base_url"]:
+            raise HTTPException(403, "请确认当前测试环境，本功能会写入和删除测试数据")
+        account = (await login(cfg.environment_id))["username"]
+        previous = jobs.get(cfg.environment_id)
+        if previous and previous["status"] == "running":
+            raise HTTPException(409, "当前环境正在执行一键冒烟测试")
+        job = dict(status="running", steps=[], total=len(PLAN), current="准备执行")
+        jobs[cfg.environment_id] = job
+        background.add_task(execute, cfg, job, account)
+        return job
+
+    @app.get("/api/smoke-batches/{environment_id}")
+    async def progress(environment_id: int):
+        return jobs.get(environment_id, {"status": "idle"})

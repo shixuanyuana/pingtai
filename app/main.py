@@ -235,6 +235,7 @@ async def create_venue_scenario(payload: VenueScenarioIn):
             conn.execute("UPDATE venue_targets SET store_id=?,status=? WHERE environment_id=? AND version=?",
                          (store_id, "ready" if ok else "incomplete", payload.environment_id, target_version))
     return {"status": "passed" if ok else "failed", "shop_id": shop_id, "store_id": store_id, "steps": steps,
+            "target_version": target_version if ok else None,
             "message": "球馆和子场地创建完成" if ok else f"球馆 {shop_id} 已创建，场地未确认成功；请核查响应，避免重复创建球馆"}
 
 
@@ -901,6 +902,7 @@ def scenario_result(session: dict[str, Any], state: str, *, missing: list[dict[s
                     message: str = "") -> dict[str, Any]:
     public_steps = [{key: value for key, value in step.items() if key != "json"} for step in session["steps"]]
     return {"session_id": session["id"], "state": state, "message": message,
+            "target_version": session.get("target_version"),
             "missing": missing or [], "steps": public_steps,
             "variables": {key: value for key, value in session["variables"].items() if key not in {"token", "voucher_code"}}}
 
@@ -924,7 +926,7 @@ async def scenario_request(client: httpx.AsyncClient, method: str, url: str, hea
                 "error": str(exc), "duration_ms": round((time.perf_counter() - started) * 1000)}
 
 
-ordinary.register(app, track_smoke, get_environment, ensure_token, scenario_request, db)
+ordinary_choices, ordinary_targets = ordinary.register(app, track_smoke, get_environment, ensure_token, scenario_request, db)
 
 
 def captured_voucher(base, filename, endpoint, store_id):
@@ -1070,6 +1072,7 @@ async def execute_create_recording_scenario(session: dict[str, Any]) -> dict[str
         recording_id = recording_identifier(read_json_path(result["json"], "data"))
         variables["recording_id"] = recording_id
         version = save_recording_target(session, recording_id)
+        session["target_version"] = version
         if recording_id:
             result["association"] = f"已关联录像 ID：{recording_id}"
         last = calendar.monthrange(start.year, start.month)[1]
@@ -1302,12 +1305,13 @@ def positive_id(value):
 
 
 def save_live_target(session, match_id):
+    session["target_version"] = uuid.uuid4().hex
     reservation_id = positive_id(session["variables"].get("created_reservation_id"))
     match_id = positive_id(match_id)
     with db() as conn:
         live_target_table(conn)
         conn.execute("INSERT OR REPLACE INTO live_targets VALUES(?,?,?,?,?,?,?)", (
-            session["environment_id"], uuid.uuid4().hex, session["environment"]["base_url"],
+            session["environment_id"], session["target_version"], session["environment"]["base_url"],
             reservation_id, match_id, session["variables"]["matches_name"],
             "ready" if reservation_id and match_id else "missing_id"))
 
@@ -1491,3 +1495,9 @@ async def continue_create_live_scenario(payload: ScenarioContinueIn) -> dict[str
     session["variables"].update(payload.variables)
     session["expires_at"] = int(time.time()) + SCENARIO_TTL_SECONDS
     return await execute_create_live_scenario(session)
+
+
+from app import smoke_batch
+
+smoke_batch.register(app, track_smoke, lambda: DB_PATH, get_environment,
+                     lambda env_id: ensure_token(env_id), ordinary_choices, ordinary_targets, SCENARIO_SESSIONS)

@@ -64,7 +64,7 @@ def summarize(key, result, started, error):
         steps.append(item)
     reason = error
     if status == "skipped":
-        reason = "待补充参数或授权码"
+        reason = error or "待补充参数或授权码"
     elif status == "failed":
         failed = next((s for s in steps if s["status"] != "passed"), None)
         reason = failed["name"] + "未通过，请检查 HTTP 和业务码" if failed else "场景关联或结果校验未通过"
@@ -82,6 +82,7 @@ def save_run(database, env_id, key, result, started, error, run_id):
         setup(conn)
         conn.execute("INSERT OR REPLACE INTO smoke_runs VALUES(?,?,?,?)",
                      (entry["id"], env_id, entry["started"], json.dumps(entry, ensure_ascii=False)))
+    return entry
 
 
 def allure_result(run, env_name):
@@ -146,6 +147,8 @@ def generate(database, report_id):
 def register(app, database_path, sessions):
     def track(key):
         def decorate(fn):
+            # Keep the start handler when a continuation uses the same key.
+            track.handlers.setdefault(key, fn)
             @wraps(fn)
             async def recorded(payload):
                 session = sessions.get(getattr(payload, "session_id", None), {})
@@ -260,4 +263,6 @@ def register(app, database_path, sessions):
         background.add_task(generate, database, report_id)
         return {"id": report_id, "url": "/reports/" + report_id}
 
+    track.handlers = {}
+    track.create_report = create
     return track

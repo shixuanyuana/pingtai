@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>接口自动化平台</title>
     <link rel="stylesheet" href="/assets/platform.css?v=20261221-24" />
+    <link rel="stylesheet" href="/assets/smoke-batch.css" />
   </head>
   <body>
     <header>
@@ -33,6 +34,7 @@
         <div id="smokeNavigation" class="smoke-nav workspace-hidden">
           <div class="module">场景冒烟测试</div>
           <button id="smokeHomeNav" class="nav" onclick="showSmokeHome()">全部业务场景</button>
+          <button id="batchNav" class="nav" onclick="openSmokeBatch()">一键冒烟测试</button>
           <button id="smokeReportsNav" class="nav" onclick="showSmokeReports()">冒烟报告 · Allure</button>
           <button id="scenarioNav" class="nav" onclick="showScenarioPage()">创建直播场景</button>
           <button class="nav" id="deleteLiveNav" onclick="showDeleteLive()">删除预约与直播</button>
@@ -176,6 +178,36 @@
             <label>断言 JSON（响应体 code，默认 200）<textarea id="assertions">[{"type":"json_code","expected":200}]</textarea></label
             ><button id="caseSave" onclick="saveCase()">保存到所选目录</button
             ><button class="secondary" onclick="openApiWorkspace()">返回接口目录</button>
+          </section>
+          <section id="batchPage" class="smoke-home">
+            <form id="batchForm" class="card">
+              <div class="smoke-toolbar">
+                <div><h2>一键冒烟测试</h2><p class="muted" id="batchEnv"></p></div>
+                <button id="batchStart" type="submit">开始一键冒烟测试</button>
+              </div>
+              <p>先执行网页 GET 查询，再依次测试直播、录像、集锦、球馆与场地、设备、服务器、群组与面板、角色与用户。创建后按依赖顺序清理，最后生成本轮报告。</p>
+              <div class="batch-fields">
+                <label>直播场地 ID<input name="live_store" type="number" min="1" value="116" required></label>
+                <label>直播凭证码<input name="live_code" type="password" autocomplete="off" placeholder="留空尝试读取本机 HAR"></label>
+                <label>录像场地 ID<input name="recording_store" type="number" min="1" value="301" required></label>
+                <label>录像凭证码<input name="recording_code" type="password" autocomplete="off" placeholder="留空尝试读取本机 HAR"></label>
+              </div>
+              <p class="muted">直播和录像分别预约在执行时的 30 和 60 分钟后，各 20 分钟。请核对场地和凭证，缺少凭证时对应场景将跳过。</p>
+              <div class="batch-fields">
+                <label>可剪辑的历史录像 ID<input name="recording_id" pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" maxlength="255" placeholder="留空跳过集锦流程"></label>
+                <label>录像标签面板 ID<input name="panel" type="number" min="1" value="220" required></label>
+                <label>标签 ID<input name="tag" type="number" min="1" value="261" required></label>
+                <label>打点位置（秒）<input name="second" type="number" min="0" value="14" required></label>
+              </div>
+              <p class="muted">仅限测试环境。集锦会在指定录像上新增打点，向前、向后各截取 5 秒。删除集锦不会删除原录像，打点可能保留。</p>
+            </form>
+            <div class="card" id="batchResult" hidden>
+              <div class="smoke-toolbar"><strong id="batchStatus" role="status"></strong>
+                <a id="batchReport" target="_blank" rel="noopener" hidden>查看本轮报告 ↗</a>
+              </div>
+              <progress id="batchProgress"></progress>
+              <div id="batchSteps"></div>
+            </div>
           </section>
           <section id="smokeHome" class="smoke-home">
             <div class="card smoke-toolbar">
@@ -510,5 +542,6 @@
     <script src="/assets/choices.js"></script>
     <script src="/assets/ordinary.js?v=20261221-23"></script>
     <script src="/assets/platform.js?v=20261221-23"></script>
+    <script src="/assets/smoke-batch.js"></script>
   </body>
 </html>
