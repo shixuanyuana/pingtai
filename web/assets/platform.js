@@ -305,7 +305,6 @@ let environments = [],
   allRuns = [],
   currentGroup = "reservation",
   currentCategory = "直播预约",
-  globalToken = "",
   scenarioDefinition = null,
   scenarioSessionId = "",
   scenarioOpenDefaults = null,
@@ -557,6 +556,7 @@ function showApiPage() {
 }
 function showAccountPage() {
   activatePage("accountCard", "accountNav");
+  pollLoginStatus();
   $("workspaceTitle").textContent = "环境与账号";
   $("workspaceDescription").textContent = "配置两个测试工作区共用的执行环境与登录鉴权。";
 }
@@ -932,6 +932,9 @@ async function saveEnv() {
       headers: parseJson("envHeaders"),
       variables: parseJson("envVariables"),
     };
+  const old = environments.find(item => String(item.id) === id);
+  if (old && (old.kind !== p.kind || old.base_url !== p.base_url.replace(/\/+$/, "")) &&
+      !confirm("修改地址或环境类型会清除该环境的登录资料，需要重新登录。继续保存吗？")) return;
   await api("/api/environments/" + id, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -940,63 +943,71 @@ async function saveEnv() {
   await load();
   alert("环境已保存");
 }
-function showTokenState(d) {
-  globalToken = d.token || "";
+function showTokenState(d, updateInput = true) {
   $("savedToken").value = d.masked_token || "";
-  $("loginUsername").value = d.username || "";
-  $("tokenStatus").className = "status" + (d.available === false ? "" : " ready");
-  if (d.auto_refresh) {
-    const expiry = d.expires_at ? new Date(d.expires_at * 1000).toLocaleString() : "待自动刷新";
-    $("tokenStatus").textContent =
-      (d.available === false ? "Token 已过期，将自动刷新" : "Token 可用") +
-      " · " +
-      d.username +
-      " · 有效至 " +
-      expiry;
-  } else {
-    $("tokenStatus").textContent = "尚未保存登录资料";
-  }
-}
-async function acquireToken() {
-  const username = $("loginUsername").value.trim(),
-    password = $("loginPassword").value;
-  if (!username || !password) {
-    alert("首次保存登录资料时，请填写账号和密码");
+  if (updateInput) $("loginUsername").value = d.username || "";
+  $("restoreLogin").hidden = !d.temporary;
+  const status = $("tokenStatus");
+  status.className = "status" + (d.refresh_error ? " bad" : d.available ? " ready" : "");
+  if (!d.username) {
+    status.textContent = "尚未保存登录资料";
     return;
   }
+  const mode = d.temporary ? "临时账号 · 自动登录暂停" : d.scheduled ? "正式环境 · 定时刷新" : "按需刷新";
+  const mins = Math.ceil(d.remaining / 60);
+  const expiry = d.available
+    ? "有效至 " + new Date(d.expires_at * 1000).toLocaleString() + " · 剩余约 " + Math.floor(mins / 60) + " 小时 " + mins % 60 + " 分钟"
+    : d.temporary ? "Token 失效，请手动刷新" : "Token 缺失或已过期";
+  status.textContent = [mode, d.username, expiry, d.refresh_error].filter(Boolean).join(" · ");
+}
+async function pollLoginStatus() {
+  if (!$("accountCard").classList.contains("active") || !$("environmentId").value) return;
+  const version = environmentVersion;
   try {
-    const d = await api("/api/auth/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ environment_id: Number($("environmentId").value), username, password }),
-    });
+    const d = await api("/api/auth/token/status?environment_id=" + $("environmentId").value);
+    if (version === environmentVersion) showTokenState(d, false);
+  } catch {
+    if (version === environmentVersion) $("tokenStatus").textContent = "暂时无法获取登录状态";
+  }
+}
+setInterval(pollLoginStatus, 30000);
+
+async function changeLogin(path, options, message) {
+  const version = environmentVersion;
+  try {
+    const d = await api(path, options);
+    if (version !== environmentVersion) return;
     $("loginPassword").value = "";
     showTokenState(d);
-    alert("登录资料已保存，Token 将在 12 小时后自动刷新");
+    resetRecordingChoices();
+    scenarioSessionId = "";
+    scenarioOpenDefaults = recordingScenarioOpenDefaults = null;
+    alert(message);
   } catch (e) {
     alert(e.message);
   }
 }
-async function refreshToken() {
-  try {
-    const d = await api("/api/auth/token/ensure?environment_id=" + $("environmentId").value + "&force=true", {
-      method: "POST",
-    });
-    showTokenState(d);
-    alert("Token 已刷新");
-  } catch (e) {
-    alert(e.message);
-  }
+async function acquireToken(temporary = false) {
+  const username = $("loginUsername").value.trim(), password = $("loginPassword").value;
+  if (!username || !password) return alert("请填写账号和密码");
+  if (!temporary && !$("restoreLogin").hidden && !confirm("确认用当前填写的账号替换默认账号？")) return;
+  await changeLogin("/api/auth/token", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ environment_id: Number($("environmentId").value), username, password, temporary }),
+  }, temporary ? "已切换为临时账号，自动登录已暂停" : "默认账号已保存并登录");
 }
-async function clearLogin() {
-  if (!confirm("确定清除当前环境保存的账号、密码摘要和 Token 吗？")) return;
-  await api("/api/auth/profile?environment_id=" + $("environmentId").value, { method: "DELETE" });
-  globalToken = "";
-  $("loginUsername").value = "";
-  $("loginPassword").value = "";
-  $("savedToken").value = "";
-  $("tokenStatus").className = "status";
-  $("tokenStatus").textContent = "尚未保存登录资料";
+function restoreLogin() {
+  return changeLogin("/api/auth/token/restore?environment_id=" + $("environmentId").value,
+    { method: "POST" }, "已恢复默认账号");
+}
+function refreshToken() {
+  return changeLogin("/api/auth/token/ensure?environment_id=" + $("environmentId").value + "&force=true",
+    { method: "POST" }, "Token 已刷新");
+}
+function clearLogin() {
+  if (!confirm("确定清除当前环境的默认账号、临时账号和 Token 吗？")) return;
+  return changeLogin("/api/auth/profile?environment_id=" + $("environmentId").value,
+    { method: "DELETE" }, "登录资料已清除");
 }
 let environmentVersion = 0;
 $("envKind").onchange = () => {
@@ -1023,7 +1034,6 @@ async function environmentChanged() {
   $("envVariables").value = JSON.stringify(env.variables || {}, null, 2);
   const switched = lastEnvironmentId !== null && lastEnvironmentId !== env.id;
   lastEnvironmentId = env.id;
-  globalToken = "";
   if (switched) {
     $("loginUsername").value = "";
     scenarioSessionId = "";

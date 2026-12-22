@@ -1,5 +1,8 @@
 from pathlib import Path
+import asyncio
 import calendar
+import logging
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 import hashlib, json, re, sqlite3, time, uuid
 from typing import Any
@@ -17,10 +20,25 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(exist_ok=True)
 DB_PATH = DATA_DIR / "platform.db"
-app = FastAPI(title="接口自动化平台", version="0.2.0")
+@asynccontextmanager
+async def lifespan(app):
+    init_db()
+    worker = asyncio.create_task(refresh_loop())
+    try:
+        yield
+    finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
+
+
+app = FastAPI(title="接口自动化平台", version="0.2.0", lifespan=lifespan)
 app.mount("/assets", StaticFiles(directory=ROOT / "web" / "assets"), name="assets")
 TOKEN_STORE: dict[int, dict[str, str]] = {}
 TOKEN_TTL_SECONDS = 12 * 60 * 60
+PROD_URL = "https://z.megashot.cn"
+AUTH_LOCKS = {}
+REFRESH_ERRORS = {}
 SCENARIO_TTL_SECONDS = 30 * 60
 SCENARIO_SESSIONS: dict[str, dict[str, Any]] = {}
 
@@ -60,6 +78,8 @@ def init_db() -> None:
           environment_id INTEGER PRIMARY KEY, username TEXT NOT NULL, password_hash TEXT NOT NULL,
           token TEXT NOT NULL DEFAULT '', token_expires_at INTEGER NOT NULL DEFAULT 0,
           updated_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS paused_logins (
+          environment_id INTEGER PRIMARY KEY, username TEXT NOT NULL, password_hash TEXT NOT NULL);
         """)
         if "uid" not in {row[1] for row in conn.execute("PRAGMA table_info(auth_profiles)")}:
             conn.execute("ALTER TABLE auth_profiles ADD COLUMN uid INTEGER")
@@ -151,6 +171,7 @@ class TokenLoginIn(BaseModel):
     environment_id: int
     username: str
     password: str
+    temporary: bool = False
 
 
 class CaseIn(BaseModel):
@@ -316,11 +337,6 @@ def decode(row: sqlite3.Row) -> dict[str, Any]:
     return item
 
 
-@app.on_event("startup")
-def startup() -> None:
-    init_db()
-
-
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(ROOT / "web" / "index.html")
@@ -356,8 +372,11 @@ def update_environment(environment_id: int, payload: EnvironmentIn) -> dict[str,
     if payload.kind not in ("test", "prod"):
         raise HTTPException(422, "环境类型只能是 test 或 prod")
     with db() as conn:
-        if not conn.execute("SELECT 1 FROM environments WHERE id=?", (environment_id,)).fetchone():
+        old = conn.execute("SELECT base_url,kind FROM environments WHERE id=?", (environment_id,)).fetchone()
+        if not old:
             raise HTTPException(404, "环境不存在")
+        if (old["base_url"], old["kind"]) != (payload.base_url.rstrip("/"), payload.kind):
+            clear_credentials(conn, environment_id)
         conn.execute("UPDATE environments SET name=?,base_url=?,headers=?,variables=?,kind=? WHERE id=?", (
             payload.name, payload.base_url.rstrip("/"), json.dumps(payload.headers, ensure_ascii=False),
             json.dumps(payload.variables, ensure_ascii=False), payload.kind, environment_id))
@@ -368,32 +387,104 @@ def mask_token(token: str) -> str:
     return "******" if len(token) <= 12 else f"{token[:6]}…{token[-6:]}"
 
 
-async def login_with_hash(environment_id: int, username: str, password_hash: str) -> dict[str, Any]:
+def invalidate_rejected(response, url, token):
+    if not token:
+        return False
+    if response.status_code != 401:
+        try:
+            body = response.json()
+        except ValueError:
+            return False
+        if not isinstance(body, dict) or body.get("code") not in (40003, "40003"):
+            return False
     with db() as conn:
-        row = conn.execute("SELECT * FROM environments WHERE id=?", (environment_id,)).fetchone()
+        row = conn.execute("""SELECT a.environment_id, e.base_url FROM auth_profiles a
+            JOIN environments e ON e.id=a.environment_id WHERE a.token=?
+            AND NOT EXISTS (SELECT 1 FROM paused_logins p WHERE p.environment_id=a.environment_id)""",
+            (token,)).fetchall()
+        for env_id, base in row:
+            if url.startswith(base.rstrip("/") + "/"):
+                return bool(conn.execute("UPDATE auth_profiles SET token_expires_at=0 WHERE environment_id=? AND token=?",
+                                         (env_id, token)).rowcount)
+    return False
+
+
+def clear_credentials(conn, environment_id):
+    conn.execute("DELETE FROM paused_logins WHERE environment_id=?", (environment_id,))
+    conn.execute("DELETE FROM auth_profiles WHERE environment_id=?", (environment_id,))
+    REFRESH_ERRORS.pop(environment_id, None)
+
+
+def profile_for(environment_id):
+    with db() as conn:
+        return conn.execute("""
+            SELECT a.*, p.environment_id IS NOT NULL AS temporary, e.kind, e.base_url
+            FROM auth_profiles a JOIN environments e ON e.id=a.environment_id
+            LEFT JOIN paused_logins p USING(environment_id) WHERE a.environment_id=?
+        """, (environment_id,)).fetchone()
+
+
+def scheduled(row):
+    return row["kind"] == "prod" and row["base_url"] == PROD_URL and not row["temporary"]
+
+
+def token_status_data(row):
     if not row:
-        raise HTTPException(404, "环境不存在")
-    env = decode(row)
+        return {"available": False, "masked_token": "", "username": "", "expires_at": 0, "auto_refresh": False}
+    remaining = max(0, row["token_expires_at"] - int(time.time())) if row["token"] else 0
+    return {"available": bool(remaining), "masked_token": mask_token(row["token"]) if remaining else "",
+            "username": row["username"], "expires_at": row["token_expires_at"], "remaining": remaining,
+            "auto_refresh": not row["temporary"], "temporary": bool(row["temporary"]),
+            "scheduled": scheduled(row), "refresh_error": REFRESH_ERRORS.get(row["environment_id"], "")}
+
+
+def token_result(row):
+    return {**token_status_data(row), "ok": True, "token": row["token"], "uid": row["uid"]}
+
+
+async def login_with_hash(environment_id, username, password_hash, *, mode="refresh", previous=None):
+    env = get_environment(environment_id)
     if not env["base_url"].startswith(("http://", "https://")):
         raise HTTPException(422, "请先配置当前环境的 Base URL")
+    if previous and (previous["base_url"], previous["kind"]) != (env["base_url"], env["kind"]):
+        raise HTTPException(409, "环境已切换，请重新登录")
     try:
-        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
             response = await client.post(
                 env["base_url"].rstrip("/") + "/develop/auth/login",
                 json={"username": username, "password": password_hash},
             )
         response.raise_for_status()
         content = response.json()
-        data = content.get("data", content) if isinstance(content, dict) else {}
-        token = data.get("token")
-        if not token:
-            raise HTTPException(401, content.get("message") or content.get("msg") or "登录响应中没有 Token")
-    except HTTPException:
-        raise
     except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(502, f"获取 Token 失败：{exc}") from exc
-    expires_at = int(time.time()) + TOKEN_TTL_SECONDS
+        raise HTTPException(502, "获取 Token 失败，请检查网络和登录服务") from exc
+    data = content.get("data", content) if isinstance(content, dict) else {}
+    token = data.get("token") if isinstance(data, dict) else None
+    if not isinstance(token, str) or not token.strip() or content.get("code", 200) not in (200, "200"):
+        raise HTTPException(401, "登录失败，请检查账号和密码")
+    now = int(time.time())
+    ttl = str(data.get("expires_in", ""))
+    expiry = str(data.get("expires_at", ""))
+    expires_at = now + (int(ttl) if ttl.isdecimal() and len(ttl) <= 9 else TOKEN_TTL_SECONDS)
+    if expiry.isdecimal() and len(expiry) in (10, 13):
+        expires_at = int(expiry[:10])
+    if expires_at <= now:
+        raise HTTPException(401, "登录返回的 Token 已过期")
     with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = conn.execute("SELECT base_url,kind FROM environments WHERE id=?", (environment_id,)).fetchone()
+        if not current or tuple(current) != (env["base_url"], env["kind"]):
+            raise HTTPException(409, "环境已切换，请重新登录")
+        if previous:
+            active = conn.execute("SELECT * FROM auth_profiles WHERE environment_id=?", (environment_id,)).fetchone()
+            if not active or any(active[k] != previous[k] for k in ("username", "password_hash", "token", "updated_at")):
+                raise HTTPException(409, "登录资料已变化，请重新获取")
+        if mode == "temporary":
+            conn.execute("""INSERT OR IGNORE INTO paused_logins
+                         SELECT environment_id,username,password_hash FROM auth_profiles WHERE environment_id=?""",
+                         (environment_id,))
+        elif mode == "default":
+            conn.execute("DELETE FROM paused_logins WHERE environment_id=?", (environment_id,))
         conn.execute(
             """INSERT INTO auth_profiles(environment_id,username,password_hash,token,token_expires_at,uid,updated_at)
                VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)
@@ -402,26 +493,67 @@ async def login_with_hash(environment_id: int, username: str, password_hash: str
                token_expires_at=excluded.token_expires_at,uid=excluded.uid,updated_at=CURRENT_TIMESTAMP""",
             (environment_id, username, password_hash, token, expires_at, data.get("uid")),
         )
-    return {"ok": True, "token": token, "masked_token": mask_token(token),
-            "username": username, "uid": data.get("uid"), "expires_at": expires_at, "auto_refresh": True}
+    REFRESH_ERRORS.pop(environment_id, None)
+    return token_result(profile_for(environment_id))
 
 
 @app.post("/api/auth/token")
 async def acquire_token(payload: TokenLoginIn) -> dict[str, Any]:
-    password_hash = hashlib.sha256(payload.password.encode()).hexdigest()
-    return await login_with_hash(payload.environment_id, payload.username.strip(), password_hash)
+    env_id = payload.environment_id
+    async with AUTH_LOCKS.setdefault(env_id, asyncio.Lock()):
+        previous = profile_for(env_id)
+        if payload.temporary and not previous:
+            raise HTTPException(422, "请先保存默认账号")
+        return await login_with_hash(env_id, payload.username.strip(), hashlib.sha256(payload.password.encode()).hexdigest(),
+                                     mode="temporary" if payload.temporary else "default", previous=previous)
 
 
-async def ensure_token(environment_id: int, force: bool = False) -> dict[str, Any]:
+@app.post("/api/auth/token/restore")
+async def restore_login(environment_id: int):
+    async with AUTH_LOCKS.setdefault(environment_id, asyncio.Lock()):
+        with db() as conn:
+            original = conn.execute("SELECT * FROM paused_logins WHERE environment_id=?", (environment_id,)).fetchone()
+        previous = profile_for(environment_id)
+        if not original or not previous:
+            raise HTTPException(409, "没有暂停的默认账号")
+        return await login_with_hash(environment_id, original["username"], original["password_hash"],
+                                     mode="default", previous=previous)
+
+
+async def ensure_token(environment_id: int, force: bool = False, *, background=False) -> dict[str, Any]:
+    async with AUTH_LOCKS.setdefault(environment_id, asyncio.Lock()):
+        row = profile_for(environment_id)
+        if background and (not row or not scheduled(row)):
+            return {}
+        if not row:
+            raise HTTPException(401, "当前环境尚未保存登录账号，请先在账号与登录页面登录")
+        lead = 0 if row["temporary"] else (300 if background else 60)
+        if not force and row["token"] and row["token_expires_at"] > int(time.time()) + lead:
+            return token_result(row)
+        if row["temporary"] and not force:
+            raise HTTPException(401, "临时账号已失效，请手动刷新或恢复默认账号")
+        return await login_with_hash(environment_id, row["username"], row["password_hash"], previous=row)
+
+
+async def refresh_production():
     with db() as conn:
-        profile = conn.execute("SELECT * FROM auth_profiles WHERE environment_id=?", (environment_id,)).fetchone()
-    if not profile:
-        raise HTTPException(401, "当前环境尚未保存登录账号，请先在账号与登录页面登录")
-    item = dict(profile)
-    if not force and item["token"] and item["token_expires_at"] > int(time.time()) + 60:
-        return {"ok": True, "token": item["token"], "masked_token": mask_token(item["token"]),
-                "username": item["username"], "uid": item.get("uid"), "expires_at": item["token_expires_at"], "auto_refresh": True}
-    return await login_with_hash(environment_id, item["username"], item["password_hash"])
+        ids = conn.execute("""SELECT e.id FROM environments e JOIN auth_profiles a ON a.environment_id=e.id
+                            WHERE e.kind='prod' AND e.base_url=? AND a.username<>'' AND a.password_hash<>''""",
+                           (PROD_URL,)).fetchall()
+    for (env_id,) in ids:
+        try:
+            await ensure_token(env_id, background=True)
+        except HTTPException:
+            REFRESH_ERRORS[env_id] = "自动刷新失败，请检查登录资料或网络"
+
+
+async def refresh_loop():
+    while True:
+        try:
+            await refresh_production()
+        except Exception:
+            logging.warning("正式环境 Token 检查异常，稍后重试")
+        await asyncio.sleep(60)
 
 
 @app.post("/api/auth/token/ensure")
@@ -431,20 +563,14 @@ async def ensure_saved_token(environment_id: int, force: bool = False) -> dict[s
 
 @app.get("/api/auth/token/status")
 def token_status(environment_id: int) -> dict[str, Any]:
-    with db() as conn:
-        row = conn.execute("SELECT * FROM auth_profiles WHERE environment_id=?", (environment_id,)).fetchone()
-    if not row:
-        return {"available": False, "masked_token": "", "username": "", "expires_at": 0, "auto_refresh": False}
-    item = dict(row)
-    available = bool(item["token"] and item["token_expires_at"] > int(time.time()))
-    return {"available": available, "masked_token": mask_token(item["token"]) if available else "",
-            "username": item["username"], "expires_at": item["token_expires_at"], "auto_refresh": True}
+    return token_status_data(profile_for(environment_id))
 
 
 @app.delete("/api/auth/profile")
-def delete_auth_profile(environment_id: int) -> dict[str, bool]:
-    with db() as conn:
-        conn.execute("DELETE FROM auth_profiles WHERE environment_id=?", (environment_id,))
+async def delete_auth_profile(environment_id: int) -> dict[str, bool]:
+    async with AUTH_LOCKS.setdefault(environment_id, asyncio.Lock()):
+        with db() as conn:
+            clear_credentials(conn, environment_id)
     return {"ok": True}
 
 
@@ -785,8 +911,8 @@ async def run_case(case_id: int, environment_id: int = 1, allow_write: bool = Fa
     try:
         async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
             response = await client.request(case["method"], url, headers=headers, params=params, **content)
-            if response.status_code == 401 and managed_token:
-                token = (await ensure_token(environment_id, force=True))["token"]
+            if managed_token and invalidate_rejected(response, url, token) and case["method"] == "GET":
+                token = (await ensure_token(environment_id))["token"]
                 headers["Authorization"] = f"Bearer {token}"
                 response = await client.request(case["method"], url, headers=headers, params=params, **content)
             status = response.status_code
@@ -916,6 +1042,8 @@ async def scenario_request(client: httpx.AsyncClient, method: str, url: str, hea
         try: parsed = response.json()
         except ValueError: parsed = None
         code = parsed.get("code") if isinstance(parsed, dict) else None
+        if response.status_code == 401 or code in (40003, "40003"):
+            invalidate_rejected(response, url, headers.get("Authorization", "").removeprefix("Bearer "))
         passed = 200 <= response.status_code < 300 and type(code) is int and code == 200
         return {"status": "passed" if passed else "failed", "http_status": response.status_code,
                 "business_code": code if type(code) is int else None,

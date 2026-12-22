@@ -106,8 +106,8 @@
           <section id="accountCard" class="card account-only">
             <h2>环境与账号登录</h2>
             <div class="account-note">
-              登录资料保存在本机数据库中。密码只保存 SHA-256 摘要，不保存明文；Token 有效期按 12
-              小时管理，到期后会自动重新登录刷新。
+              平台运行时，每分钟检查正式环境默认账号。Token 缺失或剩余不足 5 分钟时自动登录。
+              未返回有效期时按 12 小时估算。测试环境按需获取。临时登录会暂停该环境的自动登录，影响该环境所有页面和任务，测试后请恢复默认账号。
             </div>
             <div class="row">
               <label>环境名称<input id="envName" /></label
@@ -139,7 +139,9 @@
             <label>当前 Token<input id="savedToken" readonly placeholder="尚未获取" /></label>
             <div id="tokenStatus" class="status">尚未保存登录资料</div>
             <div class="token-actions">
-              <button onclick="acquireToken()">保存账号并登录</button
+              <button onclick="acquireToken()">保存为默认账号并登录</button
+              ><button class="secondary" onclick="acquireToken(true)">临时登录测权限</button
+              ><button class="secondary" id="restoreLogin" hidden onclick="restoreLogin()">恢复默认账号</button
               ><button class="secondary" onclick="refreshToken()">立即刷新 Token</button
               ><button class="danger" onclick="clearLogin()">清除登录资料</button>
             </div>
@@ -560,7 +562,7 @@
     <script src="/assets/catalog.js"></script>
     <script src="/assets/choices.js"></script>
     <script src="/assets/ordinary.js?v=20261221-23"></script>
-    <script src="/assets/platform.js?v=20261221-25"></script>
+    <script src="/assets/platform.js?v=20261222-auth"></script>
     <script src="/assets/smoke-batch.js?v=20261221-3"></script>
   </body>
 </html>
