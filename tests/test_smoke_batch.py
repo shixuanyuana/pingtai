@@ -65,7 +65,7 @@ def test_batch_dependencies_and_isolated_report(tmp_path, monkeypatch, kind):
 
     track = SimpleNamespace(handlers={k: fake(k) for k in plan}, create_report=main.track_smoke.create_report)
     app = FastAPI()
-    smoke_batch.register(app, track, lambda: database, lambda _: env, login, choices, targets, {})
+    run_ci = smoke_batch.register(app, track, lambda: database, lambda _: env, login, choices, targets, {})
     client = TestClient(app)
     path = "/api/smoke-batches"
     data = dict(environment_id=1, base_url=env["base_url"], recording_id="archive", live_code="secret")
@@ -82,6 +82,14 @@ def test_batch_dependencies_and_isolated_report(tmp_path, monkeypatch, kind):
     assert client.post(path, json=data).status_code == 202
     job = client.get(path + "/1").json()
     assert job["status"] == "completed"
+    if kind == "test":
+        ci = asyncio.run(run_ci(smoke_batch.Batch(**data), "Jenkins #42"))
+        assert len(ci["steps"]) == len(plan)
+        assert ci["url"] != job["url"]
+        with main.db() as conn:
+            label = conn.execute("SELECT category FROM test_reports WHERE id=?",
+                                 (ci["url"].split("/")[-1],)).fetchone()[0]
+        assert label == f"Jenkins #42 · 场景通过 {len(plan)}/{len(plan)}"
     assert tuple(calls) == plan
     assert calls["delete-live"].version == "create-live"
     assert calls["cancel-recording"].version == "create-recording"
@@ -111,7 +119,7 @@ def test_batch_dependencies_and_isolated_report(tmp_path, monkeypatch, kind):
     assert any(step["status"] == "skipped" for step in second["steps"])
     with smoke_reports.connect(database) as conn:
         rows = conn.execute("SELECT * FROM test_reports").fetchall()
-    assert len(rows) == 2
+    assert len(rows) == (3 if kind == "test" else 2)
     for row in rows:
         assert row["status"] == "completed"
         assert "secret" not in row["results"]

@@ -1165,6 +1165,8 @@ async def parameter_options(resource: str, environment_id: int):
         options.append(dict(value=str(row[key]), label=" / ".join(str(p) for p in parts if p),
                             shop=row.get("shop_id"), store=row.get("store_id") or row.get("stores_id"),
                             disabled=row.get("disabled") in (True, "true", "1", 1)))
+        if resource == "recordings":
+            options[-1]["completed"] = row.get("video_status") == "completed"
     return options
 
 
@@ -1534,6 +1536,6 @@ async def continue_create_live_scenario(payload: ScenarioContinueIn) -> dict[str
 
 from app import smoke_batch
 
-smoke_batch.register(app, track_smoke, lambda: DB_PATH, get_environment,
+run_ci_batch = smoke_batch.register(app, track_smoke, lambda: DB_PATH, get_environment,
                      lambda env_id: ensure_token(env_id), ordinary_choices, ordinary_targets,
                      SCENARIO_SESSIONS)

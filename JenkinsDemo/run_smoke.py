@@ -1,43 +1,61 @@
-"""Trusted local runner for Jenkins. Only test environment GET scenarios."""
-import asyncio, json, os, re, shutil, sys, time, uuid
+"""Run the complete local smoke plan, exclusively against the 9022 test service."""
+import asyncio
+import json
+import os
+import re
+import shutil
+import sys
+from collections import Counter
 from pathlib import Path
-from fastapi import BackgroundTasks
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT.parent))
-from app import main, smoke_reports as reports, ordinary
+PROJECT = ROOT.parent
+if not (PROJECT / "app/main.py").is_file():
+    PROJECT = PROJECT / "接口自动化"
+sys.path.insert(0, str(PROJECT))
+from app import main, smoke_batch, smoke_reports as reports
+
+ENV = 2
+BASE = "https://z.megashot.cn:9022"
+
+
+async def configuration():
+    env = main.get_environment(ENV)
+    if env["kind"] != "test" or env["base_url"] != BASE:
+        raise RuntimeError("Wrong test environment")
+    stores = [r["id"] for r in await main.scenario_store_options(ENV) if not r["disabled"]]
+    if not stores:
+        raise RuntimeError("No available test venue")
+    recording = ""
+    try:
+        rows = await main.parameter_options("recordings", ENV)
+        recording = next((r["value"] for r in rows if r["completed"] and not r["disabled"]
+                          and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,254}", r["value"])), "")
+    except main.HTTPException:
+        print("Recording lookup failed; dependent scenarios will be marked skipped.")
+    return smoke_batch.Batch(environment_id=ENV, base_url=BASE, confirmed_kind="test", allow_write=True,
+                             live_store=116 if 116 in stores else stores[0],
+                             recording_store=118 if 118 in stores else stores[-1], recording_id=recording)
+
 
 async def run():
-    sha = os.environ['REVISION']
-    if not re.fullmatch('[0-9a-f]{40}', sha):
-        raise ValueError('Expected a full commit SHA')
-    env_id = 2
-    if main.get_environment(env_id)['kind'] != 'test' or main.get_environment(env_id)['base_url'] != 'https://z.megashot.cn:9022':
-        raise RuntimeError('Wrong test environment')
-    started = time.time()
-    error = ''
-    try:
-        result = await main.track_smoke.handlers['page-query'](ordinary.Query(environment_id=env_id))
-    except Exception as exc:
-        error = '查询未完成，请核对测试账号或网络 ' + type(exc).__name__
-        result = {'status':'error','steps':[]}
-    steps = result['steps']
-    passed = sum(s['status']=='passed' for s in steps)
-    ok = bool(steps) and passed == len(steps) and result['status']=='passed'
-    run_id = uuid.uuid4().hex
-    reports.save_run(main.DB_PATH,env_id,'page-query',result,started,error,run_id)
-    tasks = BackgroundTasks()
-    report = main.track_smoke.create_report(reports.Selection(environment_id=env_id,run_ids=[run_id]),tasks)
-    label = f"Jenkins #{os.environ.get('BUILD_NUMBER','local')} · {sha[:10]} · 接口通过 {passed}/{len(steps)}"
-    with reports.connect(main.DB_PATH) as db:
-        db.execute("UPDATE test_reports SET category=? WHERE id=?", (label,report['id']))
-    await tasks()
-    folder = reports.report_directory(main.DB_PATH,report['id'])
-    shutil.copyfile(folder/'report.html','report.html')
-    summary = dict(commit=sha,passed=passed,total=len(steps),success=ok,report='http://127.0.0.1:8000'+report['url'])
-    Path('summary.json').write_text(json.dumps(summary,indent=2),encoding='utf-8')
+    sha = os.environ["REVISION"]
+    if not re.fullmatch("[0-9a-f]{40}", sha):
+        raise ValueError("Expected a full commit SHA")
+    label = f"Jenkins #{os.environ.get('BUILD_NUMBER', 'local')} · {sha[:10]}"
+    job = await main.run_ci_batch(await configuration(), label)
+    folder = reports.report_directory(main.DB_PATH, job["url"].split("/")[-1])
+    shutil.copyfile(folder / "report.html", "report.html")
+    counts = Counter(step["status"] for step in job["steps"])
+    total = len(smoke_batch.PLAN)
+    ok = len(job["steps"]) == counts["passed"] == total
+    summary = dict(commit=sha, total=total, passed=counts["passed"], failed=counts["failed"],
+                   skipped=counts["skipped"], errors=counts["error"], success=ok,
+                   report="http://127.0.0.1:8000" + job["url"])
+    Path("summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary))
     return 0 if ok else 1
 
-if __name__=='__main__':
+
+if __name__ == "__main__":
     raise SystemExit(asyncio.run(run()))

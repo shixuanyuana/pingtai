@@ -185,6 +185,11 @@ def register(app, track, database, environment, login, choices, targets, session
             job["current"] = "生成报告"
             background = BackgroundTasks()
             report = track.create_report(reports.Selection(environment_id=env, run_ids=ids), background)
+            if job.get("ci_label"):
+                passed = sum(s["status"] == "passed" for s in job["steps"])
+                label = f'{job["ci_label"]} · 场景通过 {passed}/{len(PLAN)}'
+                with reports.connect(database()) as conn:
+                    conn.execute("UPDATE test_reports SET category=? WHERE id=?", (label, report["id"]))
             await background()
             with reports.connect(database()) as conn:
                 row = conn.execute("SELECT status FROM test_reports WHERE id=?", (report["id"],)).fetchone()
@@ -214,3 +219,16 @@ def register(app, track, database, environment, login, choices, targets, session
     @app.get("/api/smoke-batches/{environment_id}")
     async def progress(environment_id: int):
         return jobs.get(environment_id, {"status": "idle"})
+
+    async def run_ci(cfg, label):
+        if len(set(PLAN)) != len(PLAN) or set(PLAN) != set(track.handlers):
+            raise RuntimeError("冒烟场景注册与执行计划不一致，请核对新增场景")
+        tasks = BackgroundTasks()
+        job = await start(cfg, tasks)
+        job["ci_label"] = label
+        await tasks()
+        if job["status"] != "completed":
+            raise RuntimeError(job["error"])
+        return job
+
+    return run_ci
