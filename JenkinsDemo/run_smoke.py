@@ -38,9 +38,21 @@ async def configuration():
                              recording_store=118 if 118 in stores else stores[-1], recording_id=recording)
 
 
+def write_summary(summary):
+    Path("summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+
 async def run():
-    sha = os.environ["REVISION"]
-    if not re.fullmatch("[0-9a-f]{40}", sha):
+    # Jenkins reuses its workspace and archives files even when the build fails.
+    sha = os.environ.get("REVISION", "")
+    valid = bool(re.fullmatch("[0-9a-f]{40}", sha))
+    if os.environ.get("WORKSPACE") and Path(os.environ["WORKSPACE"]).resolve() == Path.cwd():
+        revision = sha[:10] if valid else "未知版本"
+        Path("report.html").write_text(
+            f'<!doctype html><meta charset="utf-8"><h1>{revision} · 本轮未生成完整报告</h1>'
+            '<p>请查看本次构建日志，核查执行进度和可能遗留的资源。</p>', encoding="utf-8")
+        write_summary(dict(commit=sha if valid else None, success=False, report=None, incomplete=True))
+    if not valid:
         raise ValueError("Expected a full commit SHA")
     label = f"Jenkins #{os.environ.get('BUILD_NUMBER', 'local')} · {sha[:10]}"
     job = await main.run_ci_batch(await configuration(), label)
@@ -48,11 +60,16 @@ async def run():
     shutil.copyfile(folder / "report.html", "report.html")
     counts = Counter(step["status"] for step in job["steps"])
     total = len(smoke_batch.PLAN)
-    ok = len(job["steps"]) == counts["passed"] == total
+    expected = [reports.SCENARIOS[key] for key in smoke_batch.PLAN]
+    complete = [s["name"] for s in job["steps"]] == expected
+    ok = complete and counts["passed"] == total
     summary = dict(commit=sha, total=total, passed=counts["passed"], failed=counts["failed"],
                    skipped=counts["skipped"], errors=counts["error"], success=ok,
+                   incomplete=not complete,
+                   scenarios=[dict(name=s["name"], status=s["status"], duration_ms=s["duration_ms"])
+                              for s in job["steps"]],
                    report="http://127.0.0.1:8000" + job["url"])
-    Path("summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    write_summary(summary)
     print(json.dumps(summary))
     return 0 if ok else 1
 

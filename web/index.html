@@ -193,6 +193,15 @@
               </div>
               <p id="batchWarning" role="alert" hidden>正式环境会创建真实订单、资源和账号，可能扣费。请核对场地和凭证，执行结束后检查清理结果。</p>
               <p>先执行网页 GET 查询，再依次测试直播、录像、集锦、球馆与场地、设备、服务器、群组与面板、角色与用户。创建后按依赖顺序清理，最后生成本轮报告。</p>
+              <details>
+                <summary>网页查询节奏</summary>
+                <div class="batch-fields">
+                  <label class="page-interval">相邻查询间隔（毫秒）
+                    <input type="number" name="page_interval_ms" min="0" max="2000" value="100" required>
+                  </label>
+                </div>
+                <p class="muted">仅影响开头的网页查询。遇到限流、登录失效或连续 3 次网络或网关错误时，停止查询并跳过后续写入。</p>
+              </details>
               <div class="batch-fields">
                 <label>直播场地<select name="live_store" required></select></label>
                 <label>直播凭证码<input name="live_code" type="password" autocomplete="off" placeholder="留空自动查询可用凭证"></label>
@@ -561,7 +570,7 @@
     <script src="/assets/smoke-reports.js?v=20261221-24"></script>
     <script src="/assets/catalog.js"></script>
     <script src="/assets/choices.js"></script>
-    <script src="/assets/ordinary.js?v=20261221-23"></script>
+    <script src="/assets/ordinary.js?v=20261222-24"></script>
     <script src="/assets/platform.js?v=20261222-auth"></script>
     <script src="/assets/smoke-batch.js?v=20261221-3"></script>
   </body>

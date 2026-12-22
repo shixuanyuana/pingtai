@@ -81,7 +81,7 @@ function ordinaryScenarios() {
     ["create-server", "创建服务器", "选择球馆和场地 → 创建服务器 → 核对服务器 ID"],
     ["delete-server", "删除服务器", "筛选云端或本地服务器 → 核对目标 → 删除并复查"],
     ["delete-highlight", "删除集锦", "剪辑完成后先查看打点集锦 → 按集锦 ID 删除 → 复查列表"],
-    ["page-query", "网页页面查询", "依次检查直播、录像、球馆、设备、用户和凭证等页面的 28 组查询"],
+    ["page-query", "网页页面查询", "依次检查直播、录像、球馆、设备、用户和凭证等页面。每次响应后等待 0～2000 毫秒，填 0 可连续查询。"],
   ];
   return definitions.map(([action, title, flow]) => {
     const card = action + "Card";
@@ -123,6 +123,7 @@ function renderOrdinary(section, action, title, flow, displayTitle = title) {
     </div>
     <p class="account-note">${esc(env.name)} · ${esc(env.base_url)}</p>
     <p>${flow}</p><div class="parameter-fields">${deleting ? cloud : ""}
+    ${action === "page-query" ? $("batchForm").querySelector(".page-interval").outerHTML : ""}
     ${creating && !server ? `<label>${user ? "用户名" : title.slice(2) + "名称"}<input name="resourceName" autocomplete="off" required></label>
       ${user ? `<div class="generated-password"><label>初始密码<input type="password" autocomplete="new-password" name="password" required></label>
       <button type="button" name="togglePassword">查看</button></div>
@@ -217,6 +218,7 @@ function renderOrdinary(section, action, title, flow, displayTitle = title) {
     event.preventDefault();
     if (!current() || submit.disabled) return;
     const payload = {environment_id: env.id};
+    if (action === "page-query") payload.page_interval_ms = Number(fields.page_interval_ms.value);
     if (creating || deleting) {
       const target = deleting ? fields.target.selectedOptions[0].text : (server ? fields.server_name : fields.resourceName).value;
       const permissions = role ? "（已选 " + form.querySelectorAll('input[name="rule"]:checked').length + " 项权限）" : "";

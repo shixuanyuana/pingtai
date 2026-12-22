@@ -76,6 +76,7 @@ def test_batch_dependencies_and_isolated_report(tmp_path, monkeypatch, kind):
     other_kind = "test" if kind == "prod" else "prod"
     assert client.post(path, json=dict(data, confirmed_kind=other_kind)).status_code == 403
     data["confirmed_kind"] = kind
+    data["page_interval_ms"] = 375
     assert client.post(path, json=dict(data, base_url="https://other.invalid")).status_code == 403
     assert client.post(path, json=dict(data, allow_write=False)).status_code == 403
     assert not calls
@@ -91,6 +92,7 @@ def test_batch_dependencies_and_isolated_report(tmp_path, monkeypatch, kind):
                                  (ci["url"].split("/")[-1],)).fetchone()[0]
         assert label == f"Jenkins #42 · 场景通过 {len(plan)}/{len(plan)}"
     assert tuple(calls) == plan
+    assert calls["page-query"].page_interval_ms == 375
     assert calls["delete-live"].version == "create-live"
     assert calls["cancel-recording"].version == "create-recording"
     assert calls["create-device"].venue_version == calls["delete-venue"].version == "create-venue"
@@ -124,6 +126,18 @@ def test_batch_dependencies_and_isolated_report(tmp_path, monkeypatch, kind):
         assert row["status"] == "completed"
         assert "secret" not in row["results"]
         assert len(smoke_reports.public_report(row)["results"]) == len(plan)
+
+    async def limited(payload):
+        return dict(status="failed", planned=28, stop="limited",
+                    steps=[dict(status="failed", name="GET /develop/stores-options", http_status=429)])
+
+    limited.__annotations__ = get_type_hints(track.handlers["page-query"])
+    track.handlers["page-query"] = limited
+    calls.clear()
+    stopped = asyncio.run(run_ci(smoke_batch.Batch(**data), "Jenkins #43"))
+    assert not calls and len(stopped["steps"]) == len(plan)
+    assert "1/28" in stopped["steps"][0]["reason"]
+    assert all(s["status"] == "skipped" and "限流" in s["reason"] for s in stopped["steps"][1:])
 
     async def switch_environment(payload):
         env["kind"] = other_kind

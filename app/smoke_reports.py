@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.reports import connect, export_report, public_report, report_directory
 
-from app.ordinary import TITLES
+from app.ordinary import TITLES, PAGE_STOPS
 
 SCENARIOS = {
     **TITLES,
@@ -68,7 +68,14 @@ def summarize(key, result, started, error):
         reason = error or "待补充参数或授权码"
     elif status == "failed":
         failed = next((s for s in steps if s["status"] != "passed"), None)
-        reason = failed["name"] + "未通过，请检查 HTTP 和业务码" if failed else "场景关联或结果校验未通过"
+        if key == "page-query" and result.get("stop") in PAGE_STOPS:
+            reason = PAGE_STOPS[result["stop"]] + f" · 已执行 {len(steps)}/{result['planned']}"
+        elif failed:
+            codes = [f"{label} {failed[k]}" for k, label in (("http_status", "HTTP"), ("business_code", "业务码"))
+                     if k in failed]
+            reason = " · ".join([failed["name"] + "未通过", *codes])
+        else:
+            reason = "场景关联或结果校验未通过"
     return dict(category="场景冒烟测试", name=title, method="POST", path=f"/api/scenarios/{key}/run",
                 status=status, reason=reason, started=started, duration_ms=round((time.time()-started)*1000),
                 request_response={"执行时间": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started)),

@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 import sqlite3
-from app import links
+from app import links, ordinary
 
 from app.ordinary import register
 
@@ -14,6 +14,10 @@ def client_for(responses, calls):
     async def request(client, method, url, headers, **kwargs):
         calls.append((method, url.split("/develop/")[1], kwargs))
         data = responses.pop(0)
+        if isinstance(data, tuple):
+            http, code = data
+            return dict(status="failed", http_status=http, business_code=code if type(code) is int else None,
+                        json={"code": code}, duration_ms=320, response="private")
         return dict(status="passed", json={"data": data}, response="private", business_code=200)
 
     conn = sqlite3.connect(":memory:", check_same_thread=False)
@@ -98,10 +102,47 @@ def test_role_rejects_missing_permissions_before_post():
     assert not calls
 
 
-def test_query():
+def test_query(monkeypatch):
+    from unittest.mock import AsyncMock
+    from types import SimpleNamespace
+    sleep = AsyncMock()
+    monkeypatch.setattr(ordinary, "asyncio", SimpleNamespace(sleep=sleep))
     calls = []
     client = client_for(["private"] * 28, calls)
     result = client.post("/api/scenarios/page-query/run", json={"environment_id": 2})
     assert result.json()["status"] == "passed" and "private" not in result.text
     assert len(calls) == 28 and all(method == "GET" for method, _, _ in calls)
     assert [args["params"]["is_clound"] for _, path, args in calls if path == "servers"] == [1, 0]
+    assert sleep.await_count == 27
+    assert all(call.args == (0.1,) for call in sleep.await_args_list)
+    assert len({step["name"] for step in result.json()["steps"]}) == 28
+
+
+@pytest.mark.parametrize("responses,reason", [
+    ([(429, 400)], "limited"),
+    ([(200, "429")], "limited"),
+    ([(401, None)], "unauthorized"),
+    ([(200, "40003")], "unauthorized"),
+    ([(0, None), (502, None), (504, None)], "unavailable"),
+])
+def test_query_stop(responses, reason):
+    calls = []
+    client = client_for(responses.copy(), calls)
+    response = client.post("/api/scenarios/page-query/run", json={"environment_id": 2, "page_interval_ms": 0})
+    result = response.json()
+    assert result["status"] == "failed" and result["stop"] == reason
+    assert len(calls) == len(result["steps"]) == len(responses)
+    assert result["planned"] == 28 and "private" not in response.text
+    assert "320 ms" in result["message"]
+
+
+def test_query_keeps_failures_and_checks_other_pages():
+    calls = []
+    client = client_for([(503, None), (0, None), (200, 400), (0, None)] + [None] * 24, calls)
+    for invalid in (-1, 2001):
+        assert client.post("/api/scenarios/page-query/run", json={
+            "environment_id": 2, "page_interval_ms": invalid}).status_code == 422
+    assert not calls
+    result = client.post("/api/scenarios/page-query/run", json={"environment_id": 2, "page_interval_ms": 0}).json()
+    assert result["status"] == "failed" and not result["stop"]
+    assert "24/28" in result["message"] and len(calls) == 28

@@ -1,4 +1,5 @@
 """普通用户场景。仅返回选项及步骤摘要。"""
+import asyncio
 import calendar
 import hashlib
 from datetime import date
@@ -29,6 +30,29 @@ for kind, label in {"group": "群组", "role": "角色", "panel": "面板", "use
 
 class Query(BaseModel):
     environment_id: int
+
+
+class PageQuery(Query):
+    page_interval_ms: int = Field(100, ge=0, le=2000)
+
+
+PAGE_STOPS = {
+    "limited": "服务限流（429），请稍后再试",
+    "unauthorized": "登录失效，请核对当前账号",
+    "unavailable": "连续 3 次网络或网关错误，请检查服务连接",
+}
+
+
+def page_stop(steps):
+    last = steps[-1]
+    for field in ("http_status", "business_code"):
+        if last.get(field) == 429:
+            return "limited"
+        if last.get(field) in (401, 40003):
+            return "unauthorized"
+    if len(steps) >= 3 and all(s.get("http_status") in (0, 502, 503, 504) for s in steps[-3:]):
+        return "unavailable"
+    return None
 
 
 class Action(Query):
@@ -131,12 +155,18 @@ def register(app, track, environment, login, request, db):
         async def send(path, params=None, method="GET", body=None):
             result = await request(client, method, base + path, headers, params=params, body=body)
             label = method + " /develop/" + path
+            if params and "is_private" in params:
+                label += " · 非私有场地"
             if params and "is_clound" in params:
                 label += " · " + ("云服务器" if params["is_clound"] else "本地服务器")
             if params and "type" in params:
                 label += " · " + params["type"]
             steps.append(dict(name=label, **{k: result.get(k) for k in
                               ("status", "http_status", "business_code", "duration_ms")}))
+            if action == "page-query" and isinstance(result.get("json"), dict):
+                code = result["json"].get("code")
+                if code in ("40003", "401", "429"):
+                    steps[-1]["business_code"] = int(code)
             if result["status"] != "passed":
                 if action == "create-role" and method == "POST":
                     response = result.get("json")
@@ -153,9 +183,25 @@ def register(app, track, environment, login, request, db):
 
         async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
             if action == "page-query":
-                for path, params in page_requests():
+                plan = list(page_requests())
+                stop = None
+                for path, params in plan:
+                    if steps and payload.page_interval_ms:
+                        await asyncio.sleep(payload.page_interval_ms / 1000)
                     await send(path, params)
-                return summary()
+                    stop = page_stop(steps)
+                    if stop:
+                        break
+                passed = sum(s["status"] == "passed" for s in steps)
+                message = f"网页查询通过 {passed}/{len(plan)} · 失败 {len(steps)-passed} · 未执行 {len(plan)-len(steps)}"
+                timed = [s for s in steps if type(s.get("duration_ms")) is int]
+                if timed:
+                    slow = max(timed, key=lambda s: s["duration_ms"])
+                    message += f' · 最慢 {slow["name"]}（{slow["duration_ms"]} ms）'
+                if stop:
+                    message += " · " + PAGE_STOPS[stop]
+                return dict(status="passed" if plan and passed == len(plan) and not stop else "failed",
+                            steps=steps, message=message, stop=stop, planned=len(plan))
 
             if action in TARGETS:
                 path, key, name = TARGETS[action]
@@ -319,7 +365,7 @@ def register(app, track, environment, login, request, db):
 
     @app.post("/api/scenarios/page-query/run")
     @track("page-query")
-    async def query_pages(payload: Query):
+    async def query_pages(payload: PageQuery):
         return await execute("page-query", payload)
 
     def add_action(action):

@@ -8,13 +8,13 @@ from datetime import datetime, timedelta
 from typing import Literal, get_type_hints
 
 from fastapi import BackgroundTasks, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from app import smoke_reports as reports
+from app.ordinary import PageQuery, PAGE_STOPS
 
 
-class Batch(BaseModel):
-    environment_id: int
+class Batch(PageQuery):
     base_url: str
     confirmed_kind: Literal["test", "prod"] = "test"
     allow_write: bool = False
@@ -56,7 +56,7 @@ async def parameters(key, cfg, results, suffix, choices, targets):
         return value
 
     if key == "page-query":
-        return {}
+        return {"page_interval_ms": cfg.page_interval_ms}
     if key in ("create-live", "create-recording"):
         live = key == "create-live"
         start = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=30 if live else 60)
@@ -129,6 +129,7 @@ def register(app, track, database, environment, login, choices, targets, session
         results, ids = {}, []
         env = cfg.environment_id
         suffix = secrets.token_hex(4)
+        blocked = ""
 
         async def check_context():
             current = environment(env)
@@ -142,6 +143,8 @@ def register(app, track, database, environment, login, choices, targets, session
                 started = time.time()
                 error, result = "", {}
                 try:
+                    if blocked:
+                        raise Skip(blocked)
                     await check_context()
                     args = await parameters(key, cfg, results, suffix, choices, targets)
                     if key in ("create-role", "delete-server", "delete-group", "delete-panel",
@@ -152,6 +155,8 @@ def register(app, track, database, environment, login, choices, targets, session
                     model = get_type_hints(handler)["payload"]
                     payload = model(environment_id=env, allow_write=True, **args)
                     result = await handler(payload)
+                    if key == "page-query" and result.get("stop") in PAGE_STOPS:
+                        blocked = "网页查询中止，未执行写入 · " + PAGE_STOPS[result["stop"]]
                     if key in ("create-live", "create-recording"):
                         # A batch never resumes a session. Discard temporary credentials.
                         sessions.pop(result.get("session_id"), None)
@@ -169,9 +174,13 @@ def register(app, track, database, environment, login, choices, targets, session
                     result, error = {"state": "needs_input"}, str(exc)
                 except HTTPException as exc:
                     error = f"请求失败 HTTP {exc.status_code}，请核对账号、参数与关联记录"
+                    if key == "page-query":
+                        blocked = "网页查询未完成，未执行写入 · " + error
                 except Exception:
                     logging.exception("Batch step failed: %s", key)
                     error = "场景异常，请检查服务日志"
+                    if key == "page-query":
+                        blocked = "网页查询异常中断，未执行写入"
                 run_id = uuid.uuid4().hex
                 entry = reports.save_run(database(), env, key, result, started, error, run_id)
                 ids.append(run_id)
