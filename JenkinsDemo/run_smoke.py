@@ -42,7 +42,7 @@ def write_summary(summary):
     Path("summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
 
-async def run():
+async def build():
     # Jenkins reuses its workspace and archives files even when the build fails.
     sha = os.environ.get("REVISION", "")
     valid = bool(re.fullmatch("[0-9a-f]{40}", sha))
@@ -71,7 +71,21 @@ async def run():
                    report="http://127.0.0.1:8000" + job["url"])
     write_summary(summary)
     print(json.dumps(summary))
-    return 0 if ok else 1
+    return summary
+
+
+async def run():
+    summary = None
+    try:
+        summary = await build()
+        return 0 if summary["success"] else 1
+    finally:
+        try:
+            from app import dingtalk
+            await dingtalk.notify(summary)
+        except Exception:
+            # Never log a webhook URL, secret or response body.
+            print("DingTalk notification failed; check configuration and connectivity.")
 
 
 if __name__ == "__main__":

@@ -5,10 +5,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from JenkinsDemo import run_smoke as runner
+from app import dingtalk
 
 
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
+    monkeypatch.setattr(dingtalk, "notify", AsyncMock())
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("WORKSPACE", str(tmp_path))
     monkeypatch.setenv("REVISION", "a" * 40)
@@ -25,6 +27,7 @@ def test_early_failure_cannot_reuse_previous_success(workspace, monkeypatch):
     assert "previous success" not in (workspace / "report.html").read_text(encoding="utf-8")
     summary = json.loads((workspace / "summary.json").read_text(encoding="utf-8"))
     assert not summary["success"] and summary["incomplete"] and summary["report"] is None
+    dingtalk.notify.assert_awaited_once_with(None)
 
 
 @pytest.mark.parametrize("case", ["passed", "duplicate", "skipped", "truncated"])
@@ -46,6 +49,7 @@ def test_archive_matches_current_plan(workspace, monkeypatch, case):
     assert asyncio.run(runner.run()) == (0 if case == "passed" else 1)
     summary = json.loads((workspace / "summary.json").read_text(encoding="utf-8"))
     assert summary["success"] == (case == "passed")
+    dingtalk.notify.assert_awaited_once_with(summary)
     assert summary["incomplete"] == (case in ("duplicate", "truncated"))
     assert summary["scenarios"][0]["duration_ms"] == 42
     assert "private" not in str(summary)

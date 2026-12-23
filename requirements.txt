@@ -4,3 +4,4 @@ httpx>=0.28,<1
 pydantic>=2.12,<3
 pytest>=8,<10
 allure-pytest>=2.13,<3
+websocket-client>=1.9,<2
