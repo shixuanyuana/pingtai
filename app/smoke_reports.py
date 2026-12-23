@@ -1,4 +1,4 @@
-"""Persist only allowlisted scenario outcomes. Reporting never calls the business API."""
+"""Persist scenario outcomes and API diagnostics. Reporting never calls the business API."""
 import json
 import logging
 import os
@@ -62,6 +62,10 @@ def summarize(key, result, started, error):
         for field in ("duration_ms", "http_status", "business_code"):
             if type(step.get(field)) is int:
                 item[field] = step[field]
+        if isinstance(step.get("api"), dict):
+            item["api"] = {k: step["api"][k] for k in
+                           ("接口", "请求时间", "请求参数", "响应摘要", "响应正文", "请求标识")
+                           if isinstance(step["api"].get(k), str)}
         steps.append(item)
     reason = error
     if status == "skipped":
@@ -103,6 +107,7 @@ def allure_result(run, env_name):
         params = [{"name": title, "value": str(step[key])} for key, title in
                   (("http_status", "HTTP"), ("business_code", "业务码"), ("duration_ms", "耗时 ms"))
                   if key in step]
+        params.extend({"name": k, "value": v} for k, v in step.get("api", {}).items())
         steps.append(dict(name=step["name"], status=ALLURE[step["status"]], stage="finished",
                           start=cursor, stop=end, parameters=params))
         cursor = end

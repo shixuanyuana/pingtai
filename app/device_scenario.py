@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from typing import Any
 
 import httpx
+from app import smoke_http
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
@@ -113,6 +114,7 @@ def register(app, connection_factory, decode, token_store, resolve_value, resolv
         step: dict[str, Any] = {"name": "创建设备并关联场地", "method": "POST", "path": "/develop/devices",
                                 "form": form, "status": "failed"}
         started = time.perf_counter()
+        response, content = None, None
         try:
             async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
                 response = await client.post(env["base_url"].rstrip("/") + "/develop/devices", headers=headers, data=form)
@@ -129,6 +131,11 @@ def register(app, connection_factory, decode, token_store, resolve_value, resolv
                 step["error"] = "HTTP、业务 code 或 data.device.id 未通过断言，请检查平台记录"
         except (httpx.HTTPError, ValueError):
             step["error"] = "创建响应未确认成功；请先核查平台记录，再决定是否重试"
+        if response is not None:
+            step["http_status"] = response.status_code
+        step["api"] = smoke_http.capture(step["method"], env["base_url"].rstrip("/") + step["path"],
+            headers, body=step.get("form", step.get("body")), parsed=content, response=response,
+            started=started, form="form" in step)
         step["duration_ms"] = round((time.perf_counter() - started) * 1000)
         report["steps"].append(step)
         report["status"] = "ready" if report["device_id"] is not None else "check_required"
@@ -171,6 +178,7 @@ def register(app, connection_factory, decode, token_store, resolve_value, resolv
         step = {"name": "删除本次创建的设备", "method": "DELETE", "path": "/develop/devices",
                 "body": {"ids": [device_id]}, "status": "failed"}
         started = time.perf_counter()
+        response, content = None, None
         try:
             async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
                 response = await client.request("DELETE", env["base_url"].rstrip("/") + "/develop/devices", headers=headers, json={"ids": [device_id]})
@@ -183,6 +191,11 @@ def register(app, connection_factory, decode, token_store, resolve_value, resolv
                 step["error"] = "删除成功断言未通过，请核查平台记录"
         except (httpx.HTTPError, ValueError):
             step["error"] = "删除响应未确认成功，请核查平台记录"
+        if response is not None:
+            step["http_status"] = response.status_code
+        step["api"] = smoke_http.capture(step["method"], env["base_url"].rstrip("/") + step["path"],
+            headers, body=step.get("form", step.get("body")), parsed=content, response=response,
+            started=started, form="form" in step)
         step["duration_ms"] = round((time.perf_counter() - started) * 1000)
         report["steps"].append(step)
         report["status"] = "deleted" if step["status"] == "passed" else "check_required"

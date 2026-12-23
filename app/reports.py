@@ -71,7 +71,7 @@ def export_report(database, data):
     (directory / "report.html").write_text(render_report(data, offline=True), encoding="utf-8")
     (directory / "results.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     (directory / "README.txt").write_text(
-        "打开 report.html 查看离线测试报告，results.json 包含脱敏后的明细。\n"
+        "打开 report.html 查看离线测试报告，results.json 包含执行明细。\n"
         "allure-results 为 Allure 原始结果和附件，可用 allure generate allure-results --output allure-report 重新生成。\n"
         "如包含 allure-report 目录，可用 allure open allure-report 查看 Allure 报告。\n", encoding="utf-8")
     temporary = directory / ("bundle-" + uuid.uuid4().hex + ".tmp")

@@ -12,7 +12,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
-from app import catalog, highlight, ordinary
+from app import catalog, highlight, ordinary, smoke_http
 from app.reports import register as register_reports
 from app.smoke_reports import register as register_smoke_reports
 
@@ -1045,12 +1045,14 @@ async def scenario_request(client: httpx.AsyncClient, method: str, url: str, hea
         if response.status_code == 401 or code in (40003, "40003"):
             invalidate_rejected(response, url, headers.get("Authorization", "").removeprefix("Bearer "))
         passed = 200 <= response.status_code < 300 and type(code) is int and code == 200
-        return {"status": "passed" if passed else "failed", "http_status": response.status_code,
+        return {"api": smoke_http.capture(method,url,headers,params,body,parsed,response,started=started),
+                "status": "passed" if passed else "failed", "http_status": response.status_code,
                 "business_code": code if type(code) is int else None,
                 "response": redact(raw, [headers.get("Authorization", "")]), "json": parsed,
                 "duration_ms": round((time.perf_counter() - started) * 1000)}
     except httpx.HTTPError as exc:
-        return {"status": "failed", "http_status": 0, "response": "", "json": None,
+        return {"api": smoke_http.capture(method,url,headers,params,body,error=exc,started=started),
+                "status": "failed", "http_status": 0, "response": "", "json": None,
                 "error": str(exc), "duration_ms": round((time.perf_counter() - started) * 1000)}
 
 
@@ -1081,7 +1083,7 @@ async def resolve_voucher(session, business):
                 values["voucher_code"] = code.strip()
                 return None
         reason = "当前账号没有可用的直播凭证" if business == "reservation_orders" else "当前账号没有可用的录像凭证"
-    session["steps"].append(dict(name=reason, status="failed", method="GET", path=path,
+    session["steps"].append(dict(name=reason, status="failed", method="GET", path=path, api=result.get("api"),
                                  http_status=result.get("http_status"), business_code=result.get("business_code"),
                                  duration_ms=result.get("duration_ms", 0)))
     return scenario_result(session, "failed", message=reason)

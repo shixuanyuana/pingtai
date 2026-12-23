@@ -162,7 +162,7 @@ def register(app, track, environment, login, request, db):
             if params and "type" in params:
                 label += " · " + params["type"]
             steps.append(dict(name=label, **{k: result.get(k) for k in
-                              ("status", "http_status", "business_code", "duration_ms")}))
+                              ("status", "http_status", "business_code", "duration_ms", "api")}))
             if action == "page-query" and isinstance(result.get("json"), dict):
                 code = result["json"].get("code")
                 if code in ("40003", "401", "429"):

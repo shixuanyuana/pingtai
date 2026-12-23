@@ -1,8 +1,11 @@
 """Send a single sanitized Jenkins summary to one DingTalk user."""
+import asyncio
 import ctypes
 import json
+import logging
 import os
 import re
+import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -57,7 +60,7 @@ def message(summary, report_base=""):
     return "\n".join(lines)
 
 
-async def send(client, cfg, text):
+async def authenticate(client, cfg):
     user = cfg.get("userId")
     if ("webhook" in cfg or "openConversationId" in cfg or "userIds" in cfg
             or not isinstance(user, str) or not re.fullmatch(r"[A-Za-z0-9_.@-]{1,128}", user)):
@@ -65,15 +68,97 @@ async def send(client, cfg, text):
     auth = await client.post(API + "/oauth2/accessToken",
                              json={"appKey": cfg["appKey"], "appSecret": cfg["appSecret"]})
     auth.raise_for_status()
+    return auth.json()["accessToken"]
+
+
+async def deliver(client, cfg, token, kind, payload):
     response = await client.post(API + "/robot/oToMessages/batchSend",
-        headers={"x-acs-dingtalk-access-token": auth.json()["accessToken"]},
-        json={"robotCode": cfg["robotCode"], "userIds": [user],
-              "msgKey": "sampleText", "msgParam": json.dumps({"content": text}, ensure_ascii=False)})
+        headers={"x-acs-dingtalk-access-token": token},
+        json={"robotCode": cfg["robotCode"], "userIds": [cfg["userId"]],
+              "msgKey": kind, "msgParam": json.dumps(payload, ensure_ascii=False)})
     if not response.is_success:
+        code = response.json().get("code", "") if "json" in response.headers.get("content-type", "") else ""
+        print("DingTalk send failed", response.status_code, code if re.fullmatch(r"[A-Za-z0-9._-]{1,80}", str(code)) else "")
         return False
     result = response.json()
     return bool(result.get("processQueryKey")) and not (
         result.get("invalidStaffIdList") or result.get("flowControlledStaffIdList"))
+
+
+async def send(client, cfg, text):
+    token = await authenticate(client, cfg)
+    return await deliver(client, cfg, token, "sampleText", {"content": text})
+
+
+def report_archive(summary):
+    from app.main import DB_PATH
+    from app.reports import report_directory
+
+    url = (summary or {}).get("report") or ""
+    match = re.fullmatch(r"http://127[.]0[.]0[.]1:8000/reports/(smoke-[0-9a-f]{32})", url)
+    if not match:
+        return None
+    report_id = match[1]
+    archive = report_directory(DB_PATH, report_id) / "report.zip"
+    if not archive.is_file() or archive.resolve() != archive or archive.parent.resolve().parent != DB_PATH.resolve().parent / "reports":
+        return None
+    with zipfile.ZipFile(archive) as bundle:
+        if json.loads(bundle.read("results.json"))["id"] != report_id:
+            return None
+        if not any(n.startswith("allure-results/") and n.endswith("-result.json")
+                   for n in bundle.namelist()):
+            return None
+    return archive
+
+
+async def send_report(client, cfg, summary):
+    archive = report_archive(summary)
+    if archive is None:
+        print("No matching Allure ZIP for this build.")
+        return False
+    number = os.getenv("BUILD_NUMBER", "")
+    number = number if number.isdigit() else "local"
+    from app import smoke_files
+
+    report = smoke_files.read_report(archive, summary, number)
+    token = await authenticate(client, cfg)
+    accepted = []
+    for ext, render in (("pdf", smoke_files.pdf), ("xlsx", smoke_files.xlsx)):
+        try:
+            content = await asyncio.to_thread(render, report)
+            ok = await send_attachment(client, cfg, token, f"Jenkins-{number}.{ext}", content)
+        except Exception as error:
+            # Do not expose media URLs, payloads or credentials in Jenkins logs.
+            print("DingTalk attachment failed", ext, type(error).__name__)
+            ok = False
+        print("DingTalk", ext, "accepted" if ok else "not sent")
+        accepted.append(ok)
+    return all(accepted)
+
+
+async def send_attachment(client, cfg, token, name, content):
+    ext = name.rsplit(".", 1)[-1]
+    mime = {"pdf": "application/pdf",
+            "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[ext]
+    # The media endpoint requires a token in its query string. Hide this URL in HTTPX logs.
+    logger = logging.getLogger("httpx")
+
+    def hide_upload(record):
+        return "/media/upload" not in record.getMessage()
+
+    logger.addFilter(hide_upload)
+    try:
+        upload = await client.post("https://oapi.dingtalk.com/media/upload",
+                params={"access_token": token, "type": "file"},
+                files={"media": (name, content, mime)}, timeout=45)
+    finally:
+        logger.removeFilter(hide_upload)
+    data = upload.json()
+    if not upload.is_success or not data.get("media_id"):
+        print("DingTalk upload failed", upload.status_code, str(data.get("errcode"))[:9])
+        return False
+    return await deliver(client, cfg, token, "sampleFile",
+                         {"mediaId": data["media_id"], "fileName": name, "fileType": ext})
 
 
 async def notify(summary):
@@ -82,9 +167,24 @@ async def notify(summary):
         return
     cfg = json.loads(protect(CONFIG.read_bytes(), decrypt=True))
     text = message(summary, cfg.get("reportBase", "").rstrip("/"))
-    async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
+    if summary and (summary.get("failed") or summary.get("errors")):
+        try:
+            from app.smoke_files import read_report
+            archive = report_archive(summary)
+            if archive:
+                steps = read_report(archive, summary, "")["steps"]
+                failed = [s for s in steps if s[4] in ("失败", "异常")]
+                for s in failed[:3]:
+                    text += f"\n{s[1]} / {s[3]}\n{s[8]}\nHTTP {s[5] or '无响应'}，业务码 {s[6] if s[6] is not None else '未返回'}"
+                    if s[10] and "原始响应未记录" not in s[10]:
+                        text += "\n" + s[10][:130] + ("…（见附件）" if len(s[10]) > 130 else "")
+        except Exception:
+            print("DingTalk diagnostics unavailable. Sending basic summary.")
+    async with httpx.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as client:
         ok = await send(client, cfg, text)
-    print("DingTalk accepted notification." if ok else "DingTalk rejected notification.")
+        print("DingTalk accepted notification." if ok else "DingTalk rejected notification.")
+        if ok and summary and summary.get("report"):
+            await send_report(client, cfg, summary)
 
 
 def configure():
