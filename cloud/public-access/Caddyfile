@@ -1,0 +1,54 @@
+# Replace both occurrences of qa.example.invalid before deployment.
+https://qa.example.invalid {
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy no-referrer
+		Cache-Control "private, no-store"
+		-Server
+	}
+	@foreign {
+		header Origin *
+		not header Origin https://qa.example.invalid
+	}
+	@noOrigin {
+		not method GET HEAD
+		not header Origin *
+	}
+	@shared {
+		method GET HEAD
+		path_regexp export ^/shared/[a-zA-Z0-9_-]+[.](pdf|xlsx|zip)$
+	}
+	route {
+		respond @foreign 403
+		respond @noOrigin 403
+		respond /docs* 404
+		respond /redoc* 404
+		respond /openapi.json 404
+		handle @shared {
+			basic_auth bcrypt Reports {
+				import /etc/caddy/megashot/readers
+				import /etc/caddy/megashot/operators
+			}
+			uri strip_prefix /shared
+			header Content-Disposition attachment
+			root * /srv/megashot-public
+			file_server
+		}
+		handle /shared* {
+			respond 404
+		}
+		handle {
+			basic_auth bcrypt Platform {
+				import /etc/caddy/megashot/operators
+			}
+			reverse_proxy 127.0.0.1:8000 {
+				header_up -Authorization
+				header_up -Proxy-Authorization
+				header_up Host 127.0.0.1:8000
+				header_up Origin http://127.0.0.1:8000
+				header_up X-Forwarded-Proto http
+			}
+		}
+	}
+}

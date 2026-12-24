@@ -112,3 +112,8 @@ git diff --stat main...codex/cloud
 - [bbfb8ec](https://github.com/shixuanyuana/pingtai/commit/bbfb8ec4e612f2c85cc1ff40523268417b6e5484) 完善 Jenkins 冒烟报告，钉钉单聊附送 PDF 和 Excel 接口明细
 - [ed3be03](https://github.com/shixuanyuana/pingtai/commit/ed3be03d1dc7d864cecd894b36565bb239d9f38d) 新增 GitHub 模拟推送桌面客户端，支持 Jenkins 后台启动和钉钉报告跟踪
 - [8a109be](https://github.com/shixuanyuana/pingtai/commit/8a109bed0e8cca1685c8372db8449fcc200286e0) 独立保存云端平台入口、Jenkins 队列与 Linux 报告适配
+## 从 SSH 隧道到公网 HTTPS（准备阶段）
+
+原来的 19000 是电脑上的隧道入口。公网方案将来由服务器上的 Caddy 处理 HTTPS 和登录，平台与 Jenkins 仍监听回环地址。操作员能调用业务接口，报告读者只能下载单独审核发布的文件。这样可以分享报告，又不用分享测试账号。域名、备案与实际证书仍待落实。
+
+[部署说明](public-access/README.md)讲解上线与回退。[网关模板](public-access/Caddyfile)负责认证和转发。[验证脚本](public-access/check_gateway.py)用临时账号与模拟服务检查访问边界。验证脚本通过只代表配置符合预期，正式上线还要通过外部网络验收。

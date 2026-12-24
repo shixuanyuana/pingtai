@@ -78,3 +78,4 @@ git log -1 --oneline origin/main
 只有确实要共享的修复才单独评审、测试并合入另一分支。不要因为 GitHub 提示 Compare & pull request 就把整个云端分支合并到 main。
 
 第一次看项目可以先读[从一条接口用例到云端自动化测试](LEARNING.md)。
+公网接入尚未启用。参见[域名、HTTPS 和分级访问的部署与回退说明](public-access/README.md)。
