@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Git 分支 | main | codex/cloud |
 | Windows 目录 | 接口自动化 | 接口自动化-云端 |
-| 平台入口 | http://127.0.0.1:8000/ | 先双击云端快捷方式，再打开 http://127.0.0.1:19000/ |
+| 平台入口 | http://127.0.0.1:8000/ | [公网 IP 直连](public-access/IP-DEPLOYMENT.md)，备用隧道 http://127.0.0.1:19000/ |
 | Jenkins | 本机 18080，megashot-smoke | 隧道 19080，cloud-smoke |
 | 数据与报告 | 本地项目的 data 目录 | 服务器 /srv/megashot/site/data |
 | 触发方式 | 本机平台手动，或模拟仓库提交触发本机 Jenkins | 已部署网页的云端冒烟按钮，只跑 9022 |
@@ -78,4 +78,4 @@ git log -1 --oneline origin/main
 只有确实要共享的修复才单独评审、测试并合入另一分支。不要因为 GitHub 提示 Compare & pull request 就把整个云端分支合并到 main。
 
 第一次看项目可以先读[从一条接口用例到云端自动化测试](LEARNING.md)。
-公网接入尚未启用。参见[域名、HTTPS 和分级访问的部署与回退说明](public-access/README.md)。
+全文部署过程见[公网 IP、Nginx 和证书续期](public-access/IP-DEPLOYMENT.md)。另有未上线的 [Caddy 域名方案](public-access/README.md)。

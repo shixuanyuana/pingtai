@@ -1,6 +1,6 @@
 # 云端平台公网接入准备
 
-当前只提供模板。未配置 DNS、未申请证书、未创建真实账号。现有 SSH 入口和 Windows 本地版保持原样。
+本页是未上线的 Caddy 域名模板。实际运行的公网 IP 网关见 [Nginx 部署记录](IP-DEPLOYMENT.md)。现有 SSH 入口和 Windows 本地版保持原样。
 
 ## 先理解访问路径
 
@@ -56,4 +56,4 @@ sudo systemctl is-active caddy megashot megashot-ci
 
 技术上可以。北京实例对外提供互联网信息服务前，需要向接入商确认纯 IP 备案和接入条件。[阿里云备案说明](https://help.aliyun.com/zh/icp-filing/basic-icp-service/support/not-for-the-record-shall-not-provide-non-operational-internet-information-services)也涵盖仅通过 IP 访问的网站。
 
-此模板默认使用域名。若改用固定公网 IP，需同步修改站点地址和允许的 Origin，配置包含该 IP 的受信任证书、自动续期与重载，并从外部浏览器验收。仅替换域名不能保证证书受信任。[Let’s Encrypt 的 IP 证书](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)有效期为 160 小时。当前未启用公网 IP 入口。
+此模板默认使用域名。若改用固定公网 IP，需同步修改站点地址和允许的 Origin，配置包含该 IP 的受信任证书、自动续期与重载，并从外部浏览器验收。仅替换域名不能保证证书受信任。[Let’s Encrypt 的 IP 证书](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)有效期为 160 小时。当前公网 IP 入口由 Nginx 独立提供。

@@ -44,7 +44,7 @@
 
 1. **准备机器。** 阿里云 Ubuntu 22.04 的内存只有 1 GB。使用 Python 虚拟环境、Java 和 systemd，增加交换空间并限制 Jenkins 并发。交换空间不能替代物理内存。
 2. **放置程序。** 把选定版本的源码放到服务器，单独初始化数据库。Linux 使用中文字体和 openpyxl 生成附件，Windows 保留自己的报表工具。账号和钉钉配置单独迁移，不写入仓库。
-3. **启动与访问。** systemd 管理网站和 Jenkins。桌面快捷方式建立加密隧道，所以云端入口也显示 127.0.0.1。这个地址只在配置过的电脑上有用。具体 IP 和登录方法看私人使用指南。
+3. **启动与访问。** systemd 管理网站和 Jenkins。可直接通过 HTTPS 登录。备用桌面快捷方式建立加密隧道，所以备用入口显示 127.0.0.1。这个地址只在配置过的电脑上有用。具体 IP 和登录方法看私人使用指南。
 4. **接通任务。** 云端网页提交请求，Jenkins 的 cloud-smoke 任务执行已部署代码。测试结果写入报告，再由钉钉机器人通知本人。云端第 1 次成功构建是离线自检，验证了报表和归档，未验证全部真实业务或钉钉收件。
 
 | 操作 | 实际发生什么 |
@@ -114,6 +114,14 @@ git diff --stat main...codex/cloud
 - [8a109be](https://github.com/shixuanyuana/pingtai/commit/8a109bed0e8cca1685c8372db8449fcc200286e0) 独立保存云端平台入口、Jenkins 队列与 Linux 报告适配
 ## 从 SSH 隧道到公网 HTTPS（准备阶段）
 
-原来的 19000 是电脑上的隧道入口。公网方案将来由服务器上的 Caddy 处理 HTTPS 和登录，平台与 Jenkins 仍监听回环地址。操作员能调用业务接口，报告读者只能下载单独审核发布的文件。这样可以分享报告，又不用分享测试账号。域名、备案与实际证书仍待落实。
+原来的 19000 是电脑上的隧道入口。早期模板计划由 Caddy 处理 HTTPS 和登录，平台与 Jenkins 仍监听回环地址。操作员能调用业务接口，报告读者只能下载单独审核发布的文件。这样可以分享报告，又不用分享测试账号。这套分级访问方案仍为备选。
 
 [部署说明](public-access/README.md)讲解上线与回退。[网关模板](public-access/Caddyfile)负责认证和转发。[验证脚本](public-access/check_gateway.py)用临时账号与模拟服务检查访问边界。验证脚本通过只代表配置符合预期，正式上线还要通过外部网络验收。
+
+## 2026-12-25 云端 IP 管理入口
+
+[查看实际部署步骤、配置和故障排查](public-access/IP-DEPLOYMENT.md)
+
+本次实际上线使用 Ubuntu nginx-core 和 Certbot 的 IP 证书。此前的 Caddy 域名配置和报告读者角色仍是备选模板。内部操作员从桌面双击「复制云端平台登录密码.cmd」，在使用指南中的 HTTPS 地址输入 operator 并粘贴密码。此账号有正式环境操作权限，请勿共享。SSH 隧道仍可使用，Jenkins 保持私有。
+
+运维检查可用 nginx -t、systemctl status nginx megashot-cert.timer 和 journalctl -u megashot-cert.service。证书每六小时检查一次，续期时临时使用 80，成功后重载 Nginx。停用公网入口可在该独立实例执行 sudo systemctl disable --now nginx megashot-cert.timer。验证时未登录返回 401，登录后首页、环境和用例列表返回 200，证书续期演练通过。未触发业务测试。
